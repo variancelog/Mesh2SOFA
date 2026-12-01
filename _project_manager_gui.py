@@ -1,5 +1,6 @@
 import customtkinter as ctk
 import json
+import math
 import os
 import shutil
 from tkinter import filedialog, messagebox
@@ -21,6 +22,7 @@ from project_store import (ProjectStore, CleanState, MESH_ALIGNED, MESH_GRADED,
                            RESOLUTION_MODES, resolution_mode, DEFAULT_STEP_HZ,
                            normalize_step, frequency_plan, export_step_hz)
 from inspect_flow import InspectFlow, step2_state
+from generate_vtk_outputs import get_freq_steps
 
 # Hide the console window so running as .py looks like .pyw (no terminal).
 # A real (hidden) console still exists, so child processes (e.g. NumCalc.exe)
@@ -321,9 +323,11 @@ class StepSizeDialog(ctk.CTkToplevel):
 
 class VTKSettingsDialog(ctk.CTkToplevel):
     """Popup window for VTK Export (Frequency Range)"""
-    def __init__(self, parent, callback, export_info=""):
+    def __init__(self, parent, callback, export_info="", default_max=16000.0, validate=None):
         super().__init__(parent)
         self.callback = callback
+        # validate(min_hz, max_hz) -> error text or None (checks the export grid)
+        self.validate = validate
         self.title("Generate Paraview VTK Files")
         self.geometry("400x250")
         
@@ -349,9 +353,9 @@ class VTKSettingsDialog(ctk.CTkToplevel):
         # Max Freq
         self.lbl_max = ctk.CTkLabel(self.frame, text="Max Freq (Hz):")
         self.lbl_max.grid(row=1, column=0, padx=10, pady=10, sticky="w")
-        self.entry_max = ctk.CTkEntry(self.frame, placeholder_text="16000")
+        self.entry_max = ctk.CTkEntry(self.frame, placeholder_text=f"{default_max:g}")
         self.entry_max.grid(row=1, column=1, padx=10, pady=10, sticky="ew")
-        self.entry_max.insert(0, "16000")
+        self.entry_max.insert(0, f"{default_max:g}")
 
         self.frame.grid_columnconfigure(1, weight=1)
 
@@ -362,12 +366,18 @@ class VTKSettingsDialog(ctk.CTkToplevel):
         try:
             min_freq = float(self.entry_min.get())
             max_freq = float(self.entry_max.get())
-            if min_freq < 0 or max_freq < min_freq:
+            if not (math.isfinite(min_freq) and math.isfinite(max_freq))                     or min_freq < 0 or max_freq < min_freq:
                 raise ValueError
-            self.callback(min_freq, max_freq)
-            self.destroy()
         except ValueError:
-            messagebox.showerror("Error", "Please enter valid positive numbers (Min <= Max).")
+            messagebox.showerror("Error", "Please enter valid positive numbers (Min <= Max).",
+                                 parent=self)
+            return
+        err = self.validate(min_freq, max_freq) if self.validate else None
+        if err:
+            messagebox.showerror("Error", err, parent=self)
+            return
+        self.callback(min_freq, max_freq)
+        self.destroy()
 
 class GridSelectionDialog(ctk.CTkToplevel):
     """Dialog to allow multi-selection of evaluation grids."""
@@ -1871,13 +1881,30 @@ class HRTFProjectManager(ctk.CTk):
     def open_vtk_dialog(self):
         base_folder = os.path.normpath(self.entry_base.get())
         info = ""
+        default_max = 16000.0
         try:
             with open(os.path.join(base_folder, "Exports", "Left_Project", "parameters.json"), "r") as fh:
                 p = json.load(fh)
-            info = f"Export grid: {float(p['frequencyStepSize']):g} Hz steps, up to {float(p['maxFrequency']):g} Hz"
+            default_max = float(p['maxFrequency'])
+            info = f"Export grid: {float(p['frequencyStepSize']):g} Hz steps, up to {default_max:g} Hz"
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        VTKSettingsDialog(self, self.run_vtk_script, info).grab_set()
+
+        def validate(min_freq, max_freq):
+            """Both ears must have at least one simulated frequency in range."""
+            empty = []
+            for side in ("Left", "Right"):
+                steps, _ = get_freq_steps(
+                    os.path.join(base_folder, "Exports", f"{side}_Project"), min_freq, max_freq)
+                if not steps:
+                    empty.append(side)
+            if not empty:
+                return None
+            what = " and ".join(empty) + (" exports" if len(empty) > 1 else " export")
+            return (f"No simulated frequency of the {what} lies in "
+                    f"{min_freq:g}-{max_freq:g} Hz." + (f"\n\n{info}" if info else ""))
+
+        VTKSettingsDialog(self, self.run_vtk_script, info, default_max, validate).grab_set()
 
     def run_vtk_script(self, min_freq, max_freq):
         scripts_dir = os.path.dirname(os.path.abspath(__file__))
@@ -1901,7 +1928,24 @@ class HRTFProjectManager(ctk.CTk):
             "--min_freq", str(min_freq),
             "--max_freq", str(max_freq)
         ]
-        self.run_external_command(cmd)
+
+        def report(rc):
+            # The worker clears both Output/VTK/<side> folders before exporting, so
+            # a side's step_to_freq_map.json exists only if that side succeeded now.
+            ok = [s for s in ("Left", "Right") if os.path.isfile(
+                os.path.join(output_dir, "VTK", s, "step_to_freq_map.json"))]
+            failed = [s for s in ("Left", "Right") if s not in ok]
+            if rc == 0 and not failed:
+                messagebox.showinfo("VTK Export", f"VTK files written to:\n{os.path.join(output_dir, 'VTK')}")
+            elif ok:
+                messagebox.showwarning(
+                    "VTK Export", f"Only the {ok[0]} ear was exported; the {failed[0]} ear "
+                    "failed (its VTK folder is empty). See the log for the reason.")
+            else:
+                messagebox.showerror("VTK Export", "VTK export failed for both ears. "
+                                     "See the log for the reason.")
+
+        self.run_external_command(cmd, on_done=report)
 
 if __name__ == "__main__":
     app = HRTFProjectManager()

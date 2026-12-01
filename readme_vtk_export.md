@@ -5,39 +5,39 @@
 Here is a step-by-step breakdown of how the VTK export workflow operates in Mesh2SOFA:
 
 ### 1. User Input (The GUI)
-*   The workflow begins in the main project manager interface (`_project_manager_gui.py`). 
-*   When the user initiates a VTK export, a popup dialog (`VTKSettingsDialog`) appears.
-*   The user is prompted to enter a **Min Freq (Hz)** (default: 1000) and a **Max Freq (Hz)** (default: 16000).
-*   Upon clicking "Generate VTK Files", the GUI validates that the inputs are positive numbers and that the maximum is greater than or equal to the minimum.
+*   The workflow begins in the main project manager interface (`_project_manager_gui.py`).
+*   When the user initiates a VTK export, a popup dialog (`VTKSettingsDialog`) appears. It shows the export's frequency grid (step size and maximum frequency, read from `Exports/Left_Project/parameters.json`).
+*   The user enters a **Min Freq (Hz)** (default: 1000) and a **Max Freq (Hz)** (default: the export's maximum frequency, e.g. 16050, 18000 or 20000 Hz).
+*   Upon clicking "Generate VTK Files", the GUI checks that both values are finite, non-negative numbers with Min <= Max, and that **both** ears' exports have at least one simulated frequency inside the range. The range is inclusive and does not need to sit on the frequency grid: with 150 Hz steps, 1000-16000 Hz selects 1050-15900 Hz.
 
 ### 2. Launching the Export Script
 *   The GUI gathers all necessary paths: the main project base folder, the paths to the `Left_Project` and `Right_Project` (inside the `Exports` folder), and the user's defined Mesh2HRTF root path.
-*   It then spawns a separate background process, running the `generate_vtk_outputs.py` script and passing the paths and the selected frequency range as command-line arguments.
+*   It then spawns a separate background process, running `core/generate_vtk_outputs.py` with the paths and the selected frequency range as command-line arguments.
 
 ### 3. Parsing Parameters & Step Mapping
-Inside `generate_vtk_outputs.py`, the script must determine which specific simulation steps correspond to the requested frequencies:
-*   The script reads the `parameters.json` file located inside the Left/Right project folders to retrieve the full, original list of simulated frequencies.
-*   It iterates through this list, checking which frequencies fall within the user's `min_freq` and `max_freq` range.
-*   Mesh2HRTF expects 1-based indexing for its VTK steps. Therefore, the script assigns a step number (`index + 1`) to each valid frequency based on its position in the original list.
+Inside `generate_vtk_outputs.py`, each ear is mapped on its own:
+*   The script reads that ear's `parameters.json` to retrieve the full list of simulated frequencies.
+*   It keeps the frequencies that fall within `min_freq`..`max_freq`.
+*   Mesh2HRTF numbers frequency steps from 1, in **ascending** order: step `N` is the `N`-th entry of `frequencies` (`frequency_step_N.vtk` = `frequencies[N-1]`). On the standard grids that means step `N` = `N` x step size (e.g. step 80 = 12000 Hz at 150 Hz steps).
 
-### 4. Handling the Mesh2HRTF "Reverse" Quirk
-There is a specific quirk in Mesh2HRTF's VTK export logic that the script must account for:
-*   When Mesh2HRTF exports a range of steps, it processes and outputs the data in **reverse** frequency order relative to the simulated list. This means the file labeled with the lowest step index actually contains the data for the highest frequency in that requested sub-range.
-*   To fix this, `generate_vtk_outputs.py` creates a special mapping dictionary (`step_to_freq_map`). It takes the list of valid ascending step numbers and maps them to a *reversed* list of the valid frequencies, ensuring the final files will be labeled correctly later.
+### 4. Why the Mapping is Ascending
+The chain was verified on real project data:
+*   NumCalc solves "Step N" at the N-th frequency of `NC.inp` (its `NC.out` log lists `Step N, Frequency = ... Hz`) and writes the result to `NumCalc/source_1/be.out/be.N`.
+*   `mesh2hrtf.export_vtk` loads `be.N` into position `N-1` and writes it to `frequency_step_N.vtk`.
+
+There is no reversal. (Mesh2SOFA versions before v1.9.1 assumed a "reverse order" quirk and mislabeled every VTK file, e.g. `00600Hz.vtk` held the 12000 Hz field. Re-export any VTK output made with those versions.)
 
 ### 5. Executing the Mesh2HRTF Export
-*   The script dynamically imports the `mesh2hrtf` Python library from the user-specified root path.
-*   It identifies the highest and lowest step numbers from the mapping phase (`[min(side_steps), max(side_steps)]`).
-*   It calls the Mesh2HRTF API function (`vtk_export` or `export_vtk`) for both the Left and Right ears. It explicitly requests the data in `pressure` mode and in decibels (`dB=True`) for that specific range of steps.
-*   Mesh2HRTF runs its internal process, generating raw files named `frequency_step_N.vtk` deep inside the project's internal numerical calculation folders (e.g., `Output2HRTF/vtk` or `NumCalc/source_1/vtk`).
+*   The script imports the `mesh2hrtf` Python library from the user-specified root path.
+*   Both `Output/VTK/Left` and `Output/VTK/Right` are deleted **first**, so a previous batch can never sit next to a new one.
+*   For each ear it calls Mesh2HRTF's `export_vtk` in `pressure` mode, in decibels (`dB=True`), for the first..last selected step. Mesh2HRTF writes `frequency_step_N.vtk` files into the ear project's `Output2HRTF/vtk/Reference_pressure_db/` folder. It never clears that folder, so it can also hold files from earlier exports.
 
 ### 6. Copying and Formatting the Output
-Once Mesh2HRTF finishes generating the raw files, the script organizes them for the user:
-*   **Copying:** It locates the newly generated `vtk` directory and copies its entire contents to the main user-facing output directory: `<project_base>/Output/VTK/Left` (and `Right`).
-*   **Renaming:** It walks through these copied files looking for the generic `frequency_step_N.vtk` naming convention. 
-*   It extracts the step number (`N`), looks it up in the `step_to_freq_map` to find the correct actual frequency (accounting for the reverse-order quirk), and renames the file to a clean, readable format with leading zeros: **`<frequency>Hz.vtk`** (e.g., `01000Hz.vtk`). 
+*   **Copying:** only the selected steps are copied from `Output2HRTF/vtk` to `<project_base>/Output/VTK/Left` (and `Right`), renamed to **`<frequency>Hz.vtk`** with leading zeros (e.g. `01050Hz.vtk`). Older files left in Mesh2HRTF's folder are ignored.
+*   A `step_to_freq_map.json` report (requested range, step range, `step_to_freq_hz`) is saved in each ear's folder.
+*   **Per-ear results:** each ear succeeds or fails on its own. The script ends with a `[RESULT] Left/Right: OK/FAILED - ...` line per ear and exits with code 1 if either failed. A failed ear's `Output/VTK/<side>` folder stays empty. The GUI shows a popup saying whether both ears, one ear, or neither was exported.
 
-This ensures the user ends up with a neatly organized `Output/VTK` folder containing accurately named files ready for import into visualization software like ParaView or Mesh2SOFA `_vtk_viewer.py`. A `step_to_freq_map.json` report of the mapping is saved alongside.
+This leaves a neatly organized `Output/VTK` folder of correctly named files, ready for ParaView or Mesh2SOFA's `_vtk_viewer.py`.
 
 ### 7. Viewing the Files
 The viewer can also be started on its own; pass the `Output/VTK` folder of a project:

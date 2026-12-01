@@ -1,5 +1,37 @@
 # Changelog
 
+## v1.9.1 (2026-12-01) — Correct VTK Frequency Labels & Per-Ear VTK Export
+
+VTK files were labelled with the wrong frequencies (the step-to-frequency map was reversed), and
+stale files from earlier exports could leak into `Output/VTK` as un-renamed `frequency_step_N.vtk`.
+**Re-export any VTK output made with earlier versions.**
+
+**1. Frequency mapping fixed**
+- `frequency_step_N.vtk` now maps to `frequencies[N-1]` in ascending order. Verified on real data
+  against NumCalc's `NC.out` ("Step N, Frequency = ...") and the `be.out/be.N` results; there is no
+  reverse-order quirk in Mesh2HRTF. Previously e.g. `00600Hz.vtk` held the 12000 Hz field.
+- The apparent "low frequencies near the ear, high frequencies spread out" look in the viewer is the
+  ear source's +6 dB/octave level rise against the viewer's fixed -50..0 dB colour scale, not an
+  ordering problem.
+
+**2. Clean, per-ear export (`core/generate_vtk_outputs.py`)**
+- Only the requested steps are copied from Mesh2HRTF's `Output2HRTF/vtk` (which Mesh2HRTF never
+  clears), renamed `<freq>Hz.vtk` on copy.
+- Both `Output/VTK/Left` and `Right` are cleared before exporting; each ear succeeds or fails on its
+  own (a failed ear's folder stays empty), a Left ear with nothing in range no longer blocks Right, and
+  the log ends with a `[RESULT]` line per ear (exit 1 if either failed). Locked output folders and
+  malformed `parameters.json` give clean errors.
+
+**3. VTK dialog (GUI)**
+- Max Freq defaults to the export's `maxFrequency` (was a fixed 16000, which dropped the top of every
+  grid). Rejects NaN and ranges with no simulated frequency on either ear.
+- A popup reports whether both ears, one ear or neither was exported.
+
+**4. Docs & tests**
+- `readme_vtk_export.md` rewritten (ascending mapping, selective copy, per-ear results).
+- `tests/test_vtk_freq_steps.py`: ascending map for all six mode/step grids, stale-file filtering,
+  per-ear `run_export` behaviour.
+
 ## v1.9.0 (2026-11-25) — Frequency Step Setting, More Evaluation Grids & Docs
 
 The frequency step becomes its own project setting (150 or 100 Hz) for every resolution mode, the
