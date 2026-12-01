@@ -379,6 +379,37 @@ class VTKSettingsDialog(ctk.CTkToplevel):
         self.callback(min_freq, max_freq)
         self.destroy()
 
+class VTKDoneDialog(ctk.CTkToplevel):
+    """Shown after a VTK export that wrote at least one ear: OK, or open the result
+    straight in the VTK viewer."""
+    def __init__(self, parent, message, on_open, warning=False):
+        super().__init__(parent)
+        self.on_open = on_open
+        self.title("VTK Export")
+        self.resizable(False, False)
+        self.lift()
+        self.attributes("-topmost", True)
+        self.focus()
+        self.grab_set()
+
+        ctk.CTkLabel(self, text=message, font=("Roboto", 13), justify="left",
+                     text_color=("#B9770E", "#F5B041") if warning else None,
+                     wraplength=420).pack(pady=(20, 10), padx=20)
+
+        btn_frame = ctk.CTkFrame(self, fg_color="transparent")
+        btn_frame.pack(pady=(5, 15), fill="x")
+        ctk.CTkButton(btn_frame, text="OK", width=80, fg_color="transparent", border_width=1,
+                      text_color=("gray10", "#DCE4EE"), command=self.destroy).pack(side="right", padx=10)
+        ctk.CTkButton(btn_frame, text="Open in VTK Viewer", fg_color="#2CC985",
+                      hover_color="#209F69", command=self.on_open_click).pack(side="right", padx=10)
+        self.bind("<Return>", lambda _e: self.on_open_click())
+        self.bind("<Escape>", lambda _e: self.destroy())
+
+    def on_open_click(self):
+        self.destroy()
+        self.on_open()
+
+
 class GridSelectionDialog(ctk.CTkToplevel):
     """Dialog to allow multi-selection of evaluation grids."""
     def __init__(self, parent, available_grids, selected_grids_str, callback):
@@ -1938,17 +1969,33 @@ class HRTFProjectManager(ctk.CTk):
             ok = [s for s in ("Left", "Right") if os.path.isfile(
                 os.path.join(output_dir, "VTK", s, "step_to_freq_map.json"))]
             failed = [s for s in ("Left", "Right") if s not in ok]
+            vtk_dir = os.path.join(output_dir, "VTK")
             if rc == 0 and not failed:
-                messagebox.showinfo("VTK Export", f"VTK files written to:\n{os.path.join(output_dir, 'VTK')}")
+                VTKDoneDialog(self, f"VTK files written to:\n{vtk_dir}",
+                              lambda: self.open_vtk_viewer(vtk_dir))
             elif ok:
-                messagebox.showwarning(
-                    "VTK Export", f"Only the {ok[0]} ear was exported; the {failed[0]} ear "
-                    "failed (its VTK folder is empty). See the log for the reason.")
+                VTKDoneDialog(
+                    self, f"Only the {ok[0]} ear was exported; the {failed[0]} ear "
+                    "failed (its VTK folder is empty). See the log for the reason.",
+                    lambda: self.open_vtk_viewer(vtk_dir, ear=ok[0]), warning=True)
             else:
                 messagebox.showerror("VTK Export", "VTK export failed for both ears. "
                                      "See the log for the reason.")
 
         self.run_external_command(cmd, on_done=report)
+
+    def open_vtk_viewer(self, vtk_dir, ear=None):
+        """Launch _vtk_viewer.py on a project's Output/VTK folder (own process, so
+        the GUI stays usable while the viewer is open)."""
+        viewer = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_vtk_viewer.py")
+        cmd = [sys.executable, viewer, vtk_dir]
+        if ear:
+            cmd += ["--ear", ear]
+        try:
+            subprocess.Popen(cmd, creationflags=CREATE_NO_WINDOW)
+            self.log(f"--> Opening VTK Viewer on {vtk_dir}")
+        except OSError as e:
+            messagebox.showerror("VTK Viewer", f"Could not start the VTK viewer:\n{e}")
 
 if __name__ == "__main__":
     app = HRTFProjectManager()

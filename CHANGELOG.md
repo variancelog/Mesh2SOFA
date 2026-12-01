@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.10.3 (2026-12-01) — Open VTK Export in the Viewer
+
+**1. "Open in VTK Viewer" after a VTK export**
+- When Generate Paraview VTK Files exports at least one ear, the completion popup now offers
+  **Open in VTK Viewer** next to **OK**. It starts `_vtk_viewer.py` on the project's new
+  `Output/VTK` folder in its own process (the GUI stays usable); if only one ear was exported, the
+  viewer opens on that ear. A total failure still shows the error box.
+
 ## v1.10.2 (2026-12-01) — VTK Viewer Remembers Its Settings
 
 **1. Remembered viewer settings**

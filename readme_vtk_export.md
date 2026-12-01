@@ -35,7 +35,7 @@ There is no reversal. (Mesh2SOFA versions before v1.9.1 assumed a "reverse order
 ### 6. Copying and Formatting the Output
 *   **Copying:** only the selected steps are copied from `Output2HRTF/vtk` to `<project_base>/Output/VTK/Left` (and `Right`), renamed to **`<frequency>Hz.vtk`** with leading zeros (e.g. `01050Hz.vtk`). Older files left in Mesh2HRTF's folder are ignored.
 *   A `step_to_freq_map.json` report (requested range, step range, `step_to_freq_hz`) is saved in each ear's folder.
-*   **Per-ear results:** each ear succeeds or fails on its own. The script ends with a `[RESULT] Left/Right: OK/FAILED - ...` line per ear and exits with code 1 if either failed. A failed ear's `Output/VTK/<side>` folder stays empty. The GUI shows a popup saying whether both ears, one ear, or neither was exported.
+*   **Per-ear results:** each ear succeeds or fails on its own. The script ends with a `[RESULT] Left/Right: OK/FAILED - ...` line per ear and exits with code 1 if either failed. A failed ear's `Output/VTK/<side>` folder stays empty. The GUI shows a popup saying whether both ears, one ear, or neither was exported. When at least one ear was exported, the popup has an **Open in VTK Viewer** button that starts `_vtk_viewer.py` on the project's new `Output/VTK` folder (on the exported ear if only one succeeded).
 
 This leaves a neatly organized `Output/VTK` folder of correctly named files, ready for ParaView or Mesh2SOFA's `_vtk_viewer.py`.
 
