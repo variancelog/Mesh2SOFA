@@ -1,5 +1,37 @@
 # Changelog
 
+## v1.10.0 (2026-12-01) — VTK Viewer: Comparable Colour Scale, Hz Labels & Power Averaging
+
+The VTK viewer's fixed -50..0 dB colour scale made low frequencies look concentrated at the ear and
+high frequencies look spread out, because the ear source's level rises about 6 dB per octave. The
+viewer now scales relative to each frequency's level by default, labels frequencies in Hz and
+averages neighbouring frequencies correctly.
+
+**1. Colour scale**
+- New **Colour scale** selector. **Relative to peak** (default): the scale top follows the
+  second-highest element of the shown data (the single source element, 7-10 dB above everything else,
+  just saturates) and spans a **Range** below it (20-100 dB, default 60). Frequencies stay visually
+  comparable.
+- **Absolute**: fixed scale, default -60..+20 dB (no existing export saturates); sliders widened to
+  Min -120..0 and Max -40..+30 dB, with Max kept at least 5 dB above Min.
+- Scalar bar titled "dB re 1 Pa"; invalid/floor values are drawn grey.
+
+**2. Frequencies, averaging and readout**
+- The frequency slider shows Hz (from the file name) instead of a 0-based index; the slider range is
+  per ear and switching ears keeps the nearest frequency. Folders mixing Hz-named and old
+  `frequency_step_N` files get a "re-export" note.
+- Width (±) now averages neighbouring files in power, not in dB, and the info line shows the band,
+  e.g. "avg 11700-12000 Hz (3 files, power)".
+- Info line shows peak, median and the colour-scale span. Loaded arrays are cached, so scrubbing back
+  over frequencies is instant.
+
+**3. Fixes & internals**
+- `--test-mode` no longer hangs (it touched widgets that test mode never creates).
+- New command-line options `--ear Left|Right` and `--freq <Hz>`; a non-folder argument now errors.
+- Display-free helpers in new `core/vtk_view_helpers.py`, tested in `tests/test_vtk_viewer.py`
+  (including an off-screen smoke test of the viewer).
+- `readme_vtk_export.md` §7 and `README.md` updated.
+
 ## v1.9.1 (2026-12-01) — Correct VTK Frequency Labels & Per-Ear VTK Export
 
 VTK files were labelled with the wrong frequencies (the step-to-frequency map was reversed), and

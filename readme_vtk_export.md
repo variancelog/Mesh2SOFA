@@ -43,4 +43,14 @@ This leaves a neatly organized `Output/VTK` folder of correctly named files, rea
 The viewer can also be started on its own; pass the `Output/VTK` folder of a project:
 ```bash
 python _vtk_viewer.py <project_base>/Output/VTK
+python _vtk_viewer.py <project_base>/Output/VTK --ear Left --freq 3000   # start on Left, nearest file to 3000 Hz
 ```
+`--test-mode` loads every file off-screen and exits (used by the test suite).
+
+**Frequency and width.** The slider shows the frequency in Hz, read from the file name (`03000Hz.vtk`); files that do not follow that naming (for example `frequency_step_N.vtk` from an old export) are listed after the Hz files under their file name, and the info line then notes the mixed names. Each ear has its own slider range, and switching ears keeps the frequency (nearest file). *Width* averages the neighbouring files (up to 10 on each side) as **power**, not by averaging the dB numbers, and never mixes the two ears; the info line states the band, e.g. `avg 2700-3300 Hz (5 files, power)`.
+
+**Colour scale.** Two modes:
+* **Relative to peak** (default): the top of the scale follows the level being shown and the scale spans the chosen *Range* (20-100 dB, default 60) below it. This is the default because the Mesh2HRTF source level rises about 6 dB per octave: with a fixed scale low frequencies look "concentrated at the ear" and high frequencies look "spread out" or saturated, which makes frequencies hard to compare. The top is the **second-highest element**, not the maximum, because the single vibrating source element sits 7-10 dB above everything else and would otherwise waste that much of the range; it simply saturates at the top colour.
+* **Absolute**: a fixed dB scale, default -60 to +20 dB (Min -120..0, Max -40..+30, at least 5 dB apart).
+
+The colour bar always shows absolute dB re 1 Pa; elements with no data are grey. The info line reads `peak +17.1 dB (scale top +9.7 dB), median -38.3 dB | scale -50.3...+9.7 dB`: the peak and the median (per element, not area-weighted) of the data shown, plus the resulting scale limits.
