@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.10.4 (2026-12-01) — Updated VTK Viewer Screenshot & Docs
+
+**1. Docs**
+- New `screenshot_vtk_viewer_1-10-3.png` (Left ear, 3000 Hz, `Ear` view, relative colour scale)
+  replaces the stale `screenshot_vtk_viewer.png`; `readme_vtk_export.md` shows it with a caption.
+- `readme_vtk_export.md` §7 and `README.md` mention the **Open in VTK Viewer** button after an
+  export; the info-line example matches the viewer's output.
+
 ## v1.10.3 (2026-12-01) — Open VTK Export in the Viewer
 
 **1. "Open in VTK Viewer" after a VTK export**

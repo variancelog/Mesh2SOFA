@@ -1,6 +1,8 @@
 # VTK Export Workflow in Mesh2SOFA
 
-![VTK Viewer](screenshot_vtk_viewer.png)
+![VTK Viewer](screenshot_vtk_viewer_1-10-3.png)
+
+*The VTK viewer (v1.10.3): Left ear at 3000 Hz in the `Ear` view, colour scale relative to the peak.*
 
 Here is a step-by-step breakdown of how the VTK export workflow operates in Mesh2SOFA:
 
@@ -40,7 +42,7 @@ There is no reversal. (Mesh2SOFA versions before v1.9.1 assumed a "reverse order
 This leaves a neatly organized `Output/VTK` folder of correctly named files, ready for ParaView or Mesh2SOFA's `_vtk_viewer.py`.
 
 ### 7. Viewing the Files
-The viewer can also be started on its own; pass the `Output/VTK` folder of a project:
+After an export, the popup's **Open in VTK Viewer** button opens the new files directly. The viewer can also be started on its own; pass the `Output/VTK` folder of a project:
 ```bash
 python _vtk_viewer.py <project_base>/Output/VTK
 python _vtk_viewer.py <project_base>/Output/VTK --ear Left --freq 3000   # start on Left, nearest file to 3000 Hz
@@ -53,7 +55,7 @@ python _vtk_viewer.py <project_base>/Output/VTK --ear Left --freq 3000   # start
 * **Relative to peak** (default): the top of the scale follows the level being shown and the scale spans the chosen *Range* (20-100 dB, default 60) below it. This is the default because the Mesh2HRTF source level rises about 6 dB per octave: with a fixed scale low frequencies look "concentrated at the ear" and high frequencies look "spread out" or saturated, which makes frequencies hard to compare. The top is the **second-highest element**, not the maximum, because the single vibrating source element sits 7-10 dB above everything else and would otherwise waste that much of the range; it simply saturates at the top colour.
 * **Absolute**: a fixed dB scale, default -60 to +20 dB (Min -120..0, Max -40..+30, at least 5 dB apart).
 
-The colour bar always shows absolute dB re 1 Pa; elements with no data are grey. The info line reads `peak +17.1 dB (scale top +9.7 dB), median -38.3 dB | scale -50.3...+9.7 dB`: the peak and the median (per element, not area-weighted) of the data shown, plus the resulting scale limits.
+The colour bar always shows absolute dB re 1 Pa; elements with no data are grey. The info line reads `peak +17.1 dB (scale top +9.7 dB), median -38.3 dB | scale -50.3…+9.7 dB`: the peak and the median (per element, not area-weighted) of the data shown, plus the resulting scale limits.
 
 **View buttons.** The *View* row has `Ear` (side view of the current ear: from the left for Left, from the right for Right), `Front`, `Back`, `Top` (looking down, nose up) and `Reset` (fit everything). The viewer opens in the `Ear` view. These use the Mesh2HRTF axes (x forward, y left, z up), so they are meant for Mesh2SOFA exports.
 
