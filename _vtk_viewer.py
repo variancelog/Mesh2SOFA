@@ -17,6 +17,7 @@ from pyvistaqt import QtInteractor
 from PySide6 import QtWidgets, QtCore, QtGui
 
 import vtk_view_helpers as vh
+import app_settings
 
 # Appearance Settings (mimicking CustomTkinter Dark Theme)
 BG_COLOR = "#1d1d1d"
@@ -76,6 +77,11 @@ class VTKViewerApp(QtWidgets.QMainWindow):
         self.geom = {}  # ear -> (mesh, association, n_values)
         self.mirror_on_ear_switch = True
         self.load_notice = ""
+        self._saved_ear = None
+        self._last_folder = ""
+
+        if not test_mode:
+            self._load_saved_settings()
 
         # Debounce timer for rendering
         self.render_timer = QtCore.QTimer(self)
@@ -92,6 +98,46 @@ class VTKViewerApp(QtWidgets.QMainWindow):
             self.plotter = pv.Plotter(off_screen=True)
             self.load_vtk_root(self.vtk_root, ear=ear, freq=freq)
             self.run_test()
+
+    # ------------------------------------------------------------ settings
+    def _load_saved_settings(self):
+        """Apply the persisted viewer settings to the state (never in test mode)."""
+        settings, notes = app_settings.load()
+        for n in notes:
+            print(f"Note: {n}")
+        s = vh.sanitize_viewer_settings(settings.get("vtk_viewer"))
+        self.color_mode = s["color_mode"]
+        self.range_db = float(s["range_db"])
+        self.abs_min = float(s["abs_min_db"])
+        self.abs_max = float(s["abs_max_db"])
+        self.current_width = s["width"]
+        self.mirror_on_ear_switch = s["mirror_on_ear_switch"]
+        self._saved_ear = s["ear"]
+        self._last_folder = s["last_folder"]
+
+    def _settings_dict(self):
+        return {
+            "color_mode": self.color_mode,
+            "range_db": int(self.range_db),
+            "abs_min_db": int(self.abs_min),
+            "abs_max_db": int(self.abs_max),
+            "ear": self.current_ear,
+            "width": int(self.current_width),
+            "mirror_on_ear_switch": bool(self.mirror_on_ear_switch),
+            "last_folder": self._last_folder,
+        }
+
+    def save_settings(self):
+        if self.test_mode:
+            return
+        err = app_settings.update_user(
+            {"vtk_viewer": vh.sanitize_viewer_settings(self._settings_dict())})
+        if err:
+            print(err)
+
+    def closeEvent(self, event):
+        self.save_settings()
+        super().closeEvent(event)
 
     # ------------------------------------------------------------------ UI
     def setup_ui(self):
@@ -153,13 +199,14 @@ class VTKViewerApp(QtWidgets.QMainWindow):
 
         panel_layout.addWidget(QtWidgets.QLabel("Width (±):"), 0, 4)
         self.slider_width = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
-        self.slider_width.setRange(0, 10)
+        self.slider_width.setRange(*vh.WIDTH_SLIDER)
+        self.slider_width.setValue(self.current_width)
         self.slider_width.setToolTip(
             "<p>Average the visualization across neighboring frequency files (± width). "
             "Averaging is done on power (not on the dB numbers) and never mixes the two ears.</p>")
         self.slider_width.valueChanged.connect(self.on_width_change)
         panel_layout.addWidget(self.slider_width, 0, 5)
-        self.lbl_width_val = QtWidgets.QLabel("±0")
+        self.lbl_width_val = QtWidgets.QLabel(f"±{self.current_width}")
         panel_layout.addWidget(self.lbl_width_val, 0, 6)
 
         # --- Row 1: Ear checkbox, colour scale mode and its controls ---
@@ -288,7 +335,7 @@ class VTKViewerApp(QtWidgets.QMainWindow):
 
     # ------------------------------------------------------------- loading
     def open_folder(self):
-        vtk_root = QtWidgets.QFileDialog.getExistingDirectory(self, "Select Mesh2SOFA VTK Folder", self.vtk_root if self.vtk_root else "")
+        vtk_root = QtWidgets.QFileDialog.getExistingDirectory(self, "Select Mesh2SOFA VTK Folder", self.vtk_root or self._last_folder or "")
         if vtk_root:
             self.load_vtk_root(vtk_root)
 
@@ -319,7 +366,12 @@ class VTKViewerApp(QtWidgets.QMainWindow):
                 self.load_notice = (f"no {ear} ear in this folder; showing "
                                     f"{self.all_ears[0]} instead")
                 print(f"Note: {self.load_notice}")
+            if ear is None and self._saved_ear in self.all_ears:
+                ear = self._saved_ear  # saved ear, only if this folder has it
+            self._saved_ear = None  # applies to the first folder only
             self.current_ear = ear if ear in self.all_ears else self.all_ears[0]
+            if not self.test_mode:
+                self._last_folder = vtk_root
             ents = self.entries[self.current_ear]
             self.current_index = vh.nearest_index(ents, freq) if freq is not None else 0
 

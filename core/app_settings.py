@@ -109,3 +109,20 @@ def save(settings):
         except OSError:
             pass
         return "Could not save settings to %s: %s" % (path, e)
+
+
+def update_user(partial):
+    """Read-modify-write of the user file only (not the layered defaults/template):
+    ``dict.update(partial)`` then an atomic save. A missing file is created; a
+    corrupt/unreadable one is left untouched. Returns an error string or None.
+
+    Use this instead of save() whenever a program owns only some keys (the main GUI
+    owns the path keys, the VTK viewer owns "vtk_viewer"), so neither wipes the other.
+    """
+    path = user_settings_path()
+    current, note = _read_json(path)
+    if note:
+        return "Not saving settings: " + note
+    merged = dict(current or {})
+    merged.update(partial)
+    return save(merged)

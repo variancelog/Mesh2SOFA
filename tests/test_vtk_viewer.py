@@ -195,6 +195,40 @@ def test_mirror_camera_negates_y_twice_is_identity_no_mutation():
     assert vh.mirror_camera(*m) == (tuple(pos), tuple(foc), tuple(up))
 
 
+# ------------------------------------------------- persisted settings
+def test_sanitize_defaults_for_garbage():
+    for raw in (None, {}, [], "x", 5, {"color_mode": 3, "ear": None, "width": "2"}):
+        assert vh.sanitize_viewer_settings(raw) == vh.VIEWER_DEFAULTS
+
+
+def test_sanitize_valid_dict_unchanged_and_unknown_dropped():
+    good = {"color_mode": "absolute", "range_db": 40, "abs_min_db": -80, "abs_max_db": 10,
+            "ear": "Right", "width": 3, "mirror_on_ear_switch": False, "last_folder": "C:/x"}
+    assert vh.sanitize_viewer_settings(good) == good
+    assert "junk" not in vh.sanitize_viewer_settings(dict(good, junk=1))
+
+
+def test_sanitize_clamps_and_wrong_types():
+    s = vh.sanitize_viewer_settings({"range_db": 9999, "width": -4, "abs_min_db": -999,
+                                     "abs_max_db": float("nan"), "mirror_on_ear_switch": "yes",
+                                     "last_folder": 7, "color_mode": "bogus", "ear": "Mid"})
+    assert s["range_db"] == vh.RANGE_SLIDER[1] and s["width"] == 0
+    assert s["abs_min_db"] == vh.ABS_MIN_SLIDER[0]
+    assert s["abs_max_db"] == vh.DEFAULT_ABS_MAX_DB
+    assert s["mirror_on_ear_switch"] is True and s["last_folder"] == ""
+    assert s["color_mode"] == "relative" and s["ear"] == "Left"
+    assert vh.sanitize_viewer_settings({"range_db": True})["range_db"] == vh.DEFAULT_RANGE_DB
+
+
+def test_sanitize_enforces_min_gap():
+    s = vh.sanitize_viewer_settings({"abs_min_db": -10, "abs_max_db": -12})
+    assert s["abs_max_db"] >= s["abs_min_db"] + vh.ABS_MIN_GAP_DB
+    s = vh.sanitize_viewer_settings({"abs_min_db": 0, "abs_max_db": -40})
+    assert s["abs_max_db"] >= s["abs_min_db"] + vh.ABS_MIN_GAP_DB
+    assert vh.ABS_MIN_SLIDER[0] <= s["abs_min_db"] <= vh.ABS_MIN_SLIDER[1]
+    assert vh.ABS_MAX_SLIDER[0] <= s["abs_max_db"] <= vh.ABS_MAX_SLIDER[1]
+
+
 # ------------------------------------------------- off-screen smoke test
 @pytest.mark.slow
 def test_viewer_test_mode_smoke(tmp_path):

@@ -1212,12 +1212,15 @@ class HRTFProjectManager(ctk.CTk):
             self._settings_notes = []
 
     def save_app_settings(self):
-        self.app_settings.update({
+        owned = {
             "mesh2hrtf_path": self.entry_m2h.get(),
             "blender_path": self.entry_blender.get(),
             "grading_bin_path": self.entry_bins.get()
-        })
-        err = app_settings.save(self.app_settings)
+        }
+        self.app_settings.update(owned)
+        # Persist only the keys the GUI owns (other programs, e.g. the VTK viewer,
+        # keep theirs).
+        err = app_settings.update_user(owned)
         if err:
             self.log("[!] " + err)
 

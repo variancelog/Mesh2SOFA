@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.10.2 (2026-12-01) — VTK Viewer Remembers Its Settings
+
+**1. Remembered viewer settings**
+- Closing the VTK viewer saves its colour mode, range, absolute min/max, ear, width, mirror option
+  and last opened folder under a `vtk_viewer` key in the per-user `app_settings.json`; they are
+  restored on the next start. The last folder is only the Open dialog's starting point (no
+  auto-open); a folder or `--ear` given on the command line wins. Nothing is saved in `--test-mode`.
+
+**2. Safer settings saves**
+- New `app_settings.update_user(partial)`: read-modify-write of the user file only; a corrupt file is
+  reported and left untouched.
+- The project manager now persists only its own path keys through it, instead of rewriting the whole
+  file, so it no longer wipes settings written by the viewer.
+
 ## v1.10.1 (2026-12-01) — VTK Viewer: View Presets & Mirrored Ear Switch
 
 One-click camera views and a mirrored view when switching ears, so the Left and Right simulations

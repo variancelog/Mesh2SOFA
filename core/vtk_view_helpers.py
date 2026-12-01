@@ -246,3 +246,53 @@ class ArrayCache:
     @property
     def nbytes(self):
         return self._bytes
+
+
+# ---------------------------------------------------------------- persisted settings
+VIEWER_DEFAULTS = {
+    "color_mode": DEFAULT_MODE,
+    "range_db": DEFAULT_RANGE_DB,
+    "abs_min_db": DEFAULT_ABS_MIN_DB,
+    "abs_max_db": DEFAULT_ABS_MAX_DB,
+    "ear": "Left",
+    "width": 0,
+    "mirror_on_ear_switch": True,
+    "last_folder": "",
+}
+WIDTH_SLIDER = (0, 10)
+
+
+def _int_in(raw, lo, hi, default):
+    """int(raw) clamped to [lo, hi]; default for bools / non-finite / non-numbers."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return default
+    if raw != raw or raw in (float("inf"), float("-inf")):
+        return default
+    return int(max(lo, min(hi, round(raw))))
+
+
+def sanitize_viewer_settings(raw):
+    """Validated copy of the persisted ``vtk_viewer`` settings: defaults for
+    missing/garbage values, numbers clamped to the slider ranges, unknown keys
+    dropped, and ``abs_max_db >= abs_min_db + ABS_MIN_GAP_DB``."""
+    d = dict(VIEWER_DEFAULTS)
+    if not isinstance(raw, dict):
+        return d
+    if raw.get("color_mode") in ("relative", "absolute"):
+        d["color_mode"] = raw["color_mode"]
+    rmin, rmax, rstep = RANGE_SLIDER
+    d["range_db"] = _int_in(raw.get("range_db"), rmin, rmax, d["range_db"])
+    d["abs_min_db"] = _int_in(raw.get("abs_min_db"), *ABS_MIN_SLIDER, d["abs_min_db"])
+    d["abs_max_db"] = _int_in(raw.get("abs_max_db"), *ABS_MAX_SLIDER, d["abs_max_db"])
+    if d["abs_max_db"] < d["abs_min_db"] + ABS_MIN_GAP_DB:
+        # Prefer moving max up; if the slider ceiling stops that, pull min down.
+        d["abs_max_db"] = min(ABS_MAX_SLIDER[1], d["abs_min_db"] + ABS_MIN_GAP_DB)
+        d["abs_min_db"] = min(d["abs_min_db"], d["abs_max_db"] - ABS_MIN_GAP_DB)
+    if raw.get("ear") in ("Left", "Right"):
+        d["ear"] = raw["ear"]
+    d["width"] = _int_in(raw.get("width"), *WIDTH_SLIDER, d["width"])
+    if isinstance(raw.get("mirror_on_ear_switch"), bool):
+        d["mirror_on_ear_switch"] = raw["mirror_on_ear_switch"]
+    if isinstance(raw.get("last_folder"), str):
+        d["last_folder"] = raw["last_folder"]
+    return d

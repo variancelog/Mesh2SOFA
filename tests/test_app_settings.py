@@ -146,3 +146,41 @@ def test_addon_mirror_matches_core(monkeypatch, plat, kw, expected):
     assert addon.user_settings_path() == A.user_settings_path()
     monkeypatch.setenv("MESH2SOFA_SETTINGS_DIR", _home)
     assert addon.user_settings_path() == A.user_settings_path()
+
+
+def test_update_user_creates_file_and_preserves_other_keys(env):
+    user_dir, _ = env
+    assert A.update_user({"a": 1}) is None
+    assert json.loads((user_dir / "app_settings.json").read_text()) == {"a": 1}
+    assert A.update_user({"b": 2}) is None
+    assert json.loads((user_dir / "app_settings.json").read_text()) == {"a": 1, "b": 2}
+
+
+def test_update_user_ignores_layered_defaults(env):
+    user_dir, repo = env
+    _w(repo / "app_settings.template.json", {"blender_path": "T"})
+    A.update_user({"x": 1})
+    assert json.loads((user_dir / "app_settings.json").read_text()) == {"x": 1}
+
+
+def test_update_user_nested_dict_roundtrips_through_load(env):
+    nested = {"color_mode": "absolute", "width": 2, "last_folder": "C:/a b"}
+    assert A.update_user({"vtk_viewer": nested}) is None
+    s, notes = A.load()
+    assert s["vtk_viewer"] == nested and notes == []
+
+
+def test_update_user_corrupt_file_errors_and_is_untouched(env):
+    user_dir, _ = env
+    _w(user_dir / "app_settings.json", "{ not json")
+    err = A.update_user({"a": 1})
+    assert err
+    assert (user_dir / "app_settings.json").read_text() == "{ not json"
+
+
+def test_gui_style_update_keeps_vtk_viewer_key(env):
+    user_dir, _ = env
+    A.update_user({"vtk_viewer": {"width": 4}})
+    A.update_user({"mesh2hrtf_path": "M", "blender_path": "B", "grading_bin_path": "G"})
+    s, _ = A.load()
+    assert s["vtk_viewer"] == {"width": 4} and s["blender_path"] == "B"
