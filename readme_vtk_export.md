@@ -54,3 +54,7 @@ python _vtk_viewer.py <project_base>/Output/VTK --ear Left --freq 3000   # start
 * **Absolute**: a fixed dB scale, default -60 to +20 dB (Min -120..0, Max -40..+30, at least 5 dB apart).
 
 The colour bar always shows absolute dB re 1 Pa; elements with no data are grey. The info line reads `peak +17.1 dB (scale top +9.7 dB), median -38.3 dB | scale -50.3...+9.7 dB`: the peak and the median (per element, not area-weighted) of the data shown, plus the resulting scale limits.
+
+**View buttons.** The *View* row has `Ear` (side view of the current ear: from the left for Left, from the right for Right), `Front`, `Back`, `Top` (looking down, nose up) and `Reset` (fit everything). The viewer opens in the `Ear` view. These use the Mesh2HRTF axes (x forward, y left, z up), so they are meant for Mesh2SOFA exports.
+
+**Mirror view on ear switch** (on by default). The two simulations are mirror images: the sound source sits on the ear being simulated. If the camera stayed put when you switch from Left to Right, you would see the Right simulation from its far, shadowed side. With the box checked, the camera is reflected across the head's mid-plane on every switch, so you keep looking at the same part of the model from the equivalent side and can compare the ears directly. Uncheck it to keep the camera exactly where it is.

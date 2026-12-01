@@ -159,6 +159,43 @@ def colour_limits(mode, db, range_db, abs_min, abs_max):
     return lo, hi
 
 
+# ---------------------------------------------------------------- camera views
+# Mesh2HRTF convention: x forward (nose), y left, z up. The vector points from
+# the focal point to the camera (what ``Plotter.view_vector`` takes).
+VIEW_PRESETS = ("Ear", "Front", "Back", "Top")
+_Z_UP = (0.0, 0.0, 1.0)
+
+
+def view_vector(preset, ear):
+    """``(vector, viewup)`` for a named camera preset. ``preset`` is
+    case-insensitive; ``ear`` ("Left"/"Right") only matters for ``Ear``.
+    Unknown preset (or unknown ear for ``Ear``) -> ValueError."""
+    key = str(preset).strip().lower()
+    if key == "ear":
+        side = str(ear).strip().lower()
+        if side == "left":
+            return (0.0, 1.0, 0.0), _Z_UP
+        if side == "right":
+            return (0.0, -1.0, 0.0), _Z_UP
+        raise ValueError(f"unknown ear: {ear!r}")
+    if key == "front":
+        return (1.0, 0.0, 0.0), _Z_UP
+    if key == "back":
+        return (-1.0, 0.0, 0.0), _Z_UP
+    if key == "top":
+        return (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)  # nose up on screen
+    raise ValueError(f"unknown view preset: {preset!r}")
+
+
+def mirror_camera(position, focal, viewup):
+    """Reflect a camera across the y = 0 (sagittal) plane: negate y of all
+    three. Inputs are not modified; returns three tuples."""
+    def flip(v):
+        x, y, z = (float(c) for c in v)
+        return (x, -y, z)
+    return flip(position), flip(focal), flip(viewup)
+
+
 class ArrayCache:
     """LRU cache of per-file scalar arrays, keyed (path, mtime_ns, size) so a
     re-exported file is picked up. Byte-capped. Stores ``(meta, array)``."""

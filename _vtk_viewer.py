@@ -74,6 +74,8 @@ class VTKViewerApp(QtWidgets.QMainWindow):
         self.abs_max = float(vh.DEFAULT_ABS_MAX_DB)
         self.cache = vh.ArrayCache()
         self.geom = {}  # ear -> (mesh, association, n_values)
+        self.mirror_on_ear_switch = True
+        self.load_notice = ""
 
         # Debounce timer for rendering
         self.render_timer = QtCore.QTimer(self)
@@ -236,6 +238,36 @@ class VTKViewerApp(QtWidgets.QMainWindow):
 
         self._apply_mode_to_ui()
 
+        # --- Row 2: camera presets + mirror on ear switch ---
+        panel_layout.addWidget(QtWidgets.QLabel("View:"), 2, 0, 1, 1, QtCore.Qt.AlignmentFlag.AlignCenter)
+        view_row = QtWidgets.QHBoxLayout()
+        view_row.setContentsMargins(0, 0, 0, 0)
+        tips = {
+            "Ear": "<p>Look at the current ear from the side (the Left ear from the left, the Right ear from the right).</p>",
+            "Front": "<p>Look at the face from the front, z up.</p>",
+            "Back": "<p>Look at the head from behind, z up.</p>",
+            "Top": "<p>Look down on the head, nose up.</p>",
+        }
+        for name in vh.VIEW_PRESETS:
+            b = QtWidgets.QPushButton(name)
+            b.setToolTip(tips[name])
+            b.clicked.connect(lambda _=False, n=name: self.apply_view(n))
+            view_row.addWidget(b)
+        btn_reset = QtWidgets.QPushButton("Reset")
+        btn_reset.setToolTip("<p>Fit the whole model in view (default camera angle).</p>")
+        btn_reset.clicked.connect(self.reset_view)
+        view_row.addWidget(btn_reset)
+        panel_layout.addLayout(view_row, 2, 1, 1, 4)
+
+        self.cb_mirror = QtWidgets.QCheckBox("Mirror view on ear switch")
+        self.cb_mirror.setChecked(self.mirror_on_ear_switch)
+        self.cb_mirror.setToolTip(
+            "<p>When switching ears, reflect the camera across the head's mid-plane so you keep "
+            "looking at the ear's own side (not its shadowed far side). Turn off to keep the camera "
+            "exactly where it is.</p>")
+        self.cb_mirror.toggled.connect(self.on_mirror_toggle)
+        panel_layout.addWidget(self.cb_mirror, 2, 5, 1, 2)
+
         # File Info Label
         self.lbl_info = QtWidgets.QLabel("<p>No VTK files loaded. Click 'Open VTK Folder' to load your Mesh2SOFA project's `\\Output\\VTK` Folder.</p>")
         self.lbl_info.setStyleSheet("font-weight: bold; color: #aaa;")
@@ -282,6 +314,11 @@ class VTKViewerApp(QtWidgets.QMainWindow):
             self.geom = {}
 
             # Reset state (CLI --ear / --freq honoured when available)
+            self.load_notice = ""
+            if ear is not None and ear not in self.all_ears:
+                self.load_notice = (f"no {ear} ear in this folder; showing "
+                                    f"{self.all_ears[0]} instead")
+                print(f"Note: {self.load_notice}")
             self.current_ear = ear if ear in self.all_ears else self.all_ears[0]
             ents = self.entries[self.current_ear]
             self.current_index = vh.nearest_index(ents, freq) if freq is not None else 0
@@ -295,7 +332,7 @@ class VTKViewerApp(QtWidgets.QMainWindow):
                 self._sync_ear_ui()
                 self._sync_freq_slider()
             self.update_scene()
-            self.plotter.reset_camera()
+            self.apply_view("Ear")
             if not self.test_mode:
                 self.plotter.render()
 
@@ -478,12 +515,12 @@ class VTKViewerApp(QtWidgets.QMainWindow):
                 peak += f" (scale top {_fmt_db(stats.anchor)})"
             parts.append(f"{peak}, median {_fmt_db(stats.median)}")
         parts.append(f"scale {lo:+.1f}…{hi:+.1f} dB")
-        mixed = False
-        for ents_ in self.entries.values():
-            kinds = {e.freq_hz is not None for e in ents_}
-            mixed = mixed or len(kinds) > 1
-        if mixed:
+        # Folder-level: Hz-named and other names anywhere (within or across ears).
+        kinds = {e.freq_hz is not None for ents_ in self.entries.values() for e in ents_}
+        if len(kinds) > 1:
             parts.append(MIXED_NAMES_NOTE)
+        if self.load_notice:
+            parts.append(self.load_notice)
         return " | ".join(parts)
 
     # ----------------------------------------------------------- handlers
@@ -531,6 +568,26 @@ class VTKViewerApp(QtWidgets.QMainWindow):
             self._set_slider(self.slider_min, value - vh.ABS_MIN_GAP_DB)
         self._abs_changed()
 
+    # ------------------------------------------------------------- camera
+    def apply_view(self, preset):
+        """Camera preset for the current ear (resets the camera distance too)."""
+        vector, viewup = vh.view_vector(preset, self.current_ear)
+        self.plotter.view_vector(vector, viewup)
+        if not self.test_mode:
+            self.plotter.render()
+
+    def reset_view(self):
+        self.plotter.reset_camera()
+        self.plotter.render()
+
+    def on_mirror_toggle(self, checked):
+        self.mirror_on_ear_switch = bool(checked)
+
+    def _mirror_camera(self):
+        cam = self.plotter.camera
+        pos, foc, up = vh.mirror_camera(cam.position, cam.focal_point, cam.up)
+        cam.position, cam.focal_point, cam.up = pos, foc, up
+
     def on_ear_change(self, is_checked):
         new_ear = "Right" if is_checked else "Left"
         if new_ear not in self.all_ears:
@@ -545,6 +602,9 @@ class VTKViewerApp(QtWidgets.QMainWindow):
         else:
             self.current_index = max(0, min(self.current_index, len(new_entries) - 1))
         self.current_ear = new_ear
+        if self.mirror_on_ear_switch:
+            self._mirror_camera()
+            self.plotter.render()
         self._sync_freq_slider()
         self.render_timer.start(100)
 
@@ -564,6 +624,14 @@ class VTKViewerApp(QtWidgets.QMainWindow):
                         self.current_index = i
                         self.update_scene()
         self.color_mode, self.current_width = saved
+        for ear in self.all_ears:
+            self.current_ear = ear
+            for preset in vh.VIEW_PRESETS:
+                self.apply_view(preset)
+        self._mirror_camera()
+        pos = self.plotter.camera.position
+        assert all(np.isfinite(pos)), "camera position not finite after mirror"
+        print("Test Mode: view presets and mirror OK.")
         print("Test Mode: All files loaded successfully.")
 
 

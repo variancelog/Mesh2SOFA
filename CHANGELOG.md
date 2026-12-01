@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.10.1 (2026-12-01) — VTK Viewer: View Presets & Mirrored Ear Switch
+
+One-click camera views and a mirrored view when switching ears, so the Left and Right simulations
+are compared from matching sides.
+
+**1. View presets**
+- New **View:** row with **Ear** (faces the current ear's source), **Front**, **Back**, **Top**
+  (nose up) and **Reset**. The viewer opens on the **Ear** view when a folder loads.
+- **Mirror view on ear switch** (on by default): switching ears mirrors the camera across the
+  median plane, so Right shows its source side from the mirrored angle instead of its shadowed far
+  side. Untick it to keep the camera fixed.
+
+**2. Small fixes**
+- `--ear` naming an ear the folder doesn't have now says so (console and info line) instead of
+  silently showing the other ear.
+- The "mixed file names: re-export" note is now raised for the whole folder, also when one ear is
+  all Hz-named and the other isn't.
+
 ## v1.10.0 (2026-12-01) — VTK Viewer: Comparable Colour Scale, Hz Labels & Power Averaging
 
 The VTK viewer's fixed -50..0 dB colour scale made low frequencies look concentrated at the ear and

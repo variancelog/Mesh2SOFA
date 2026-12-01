@@ -157,6 +157,44 @@ def test_array_cache_evicts_by_byte_cap(tmp_path):
     assert c.get(paths[0]) is None and c.get(paths[2]) is not None
 
 
+# ------------------------------------------------------------- camera views
+def test_view_vector_ear_sides_opposite():
+    (lv, lu), (rv, ru) = vh.view_vector("Ear", "Left"), vh.view_vector("Ear", "Right")
+    assert lv == (0.0, 1.0, 0.0) and rv == (0.0, -1.0, 0.0)
+    assert lu == ru == (0.0, 0.0, 1.0)
+
+
+def test_view_vector_all_presets_unit_and_orthogonal():
+    for preset in vh.VIEW_PRESETS:
+        for ear in ("Left", "Right"):
+            v, up = (np.array(a) for a in vh.view_vector(preset, ear))
+            assert np.isclose(np.linalg.norm(v), 1.0)
+            assert np.isclose(np.linalg.norm(up), 1.0)
+            assert np.isclose(v @ up, 0.0)
+
+
+def test_view_vector_top_nose_up_and_front_back():
+    assert vh.view_vector("Top", "Left") == ((0.0, 0.0, 1.0), (1.0, 0.0, 0.0))
+    assert vh.view_vector("front", "Left")[0] == (1.0, 0.0, 0.0)
+    assert vh.view_vector("BACK", "Right")[0] == (-1.0, 0.0, 0.0)
+
+
+def test_view_vector_unknown_raises():
+    with pytest.raises(ValueError):
+        vh.view_vector("Side", "Left")
+    with pytest.raises(ValueError):
+        vh.view_vector("Ear", "Middle")
+
+
+def test_mirror_camera_negates_y_twice_is_identity_no_mutation():
+    pos, foc, up = [1.0, 2.0, 3.0], [0.0, -0.5, 0.1], [0.0, 1.0, 0.0]
+    orig = (list(pos), list(foc), list(up))
+    m = vh.mirror_camera(pos, foc, up)
+    assert m == ((1.0, -2.0, 3.0), (0.0, 0.5, 0.1), (0.0, -1.0, 0.0))
+    assert [pos, foc, up] == list(orig)
+    assert vh.mirror_camera(*m) == (tuple(pos), tuple(foc), tuple(up))
+
+
 # ------------------------------------------------- off-screen smoke test
 @pytest.mark.slow
 def test_viewer_test_mode_smoke(tmp_path):
@@ -184,4 +222,5 @@ def test_viewer_test_mode_smoke(tmp_path):
                         "--test-mode"], env=env, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "All files loaded successfully" in r.stdout
+    assert "view presets and mirror OK" in r.stdout
     assert list(settings.iterdir()) == []
