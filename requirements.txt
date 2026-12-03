@@ -26,4 +26,4 @@ matplotlib
 sofar
 
 # --- System ---
-psutil          # NumCalc stability test: RAM watchdog + memory readout (optional; degrades gracefully)
+psutil          # REQUIRED for the full NumCalc run (RAM scheduler/watchdog; the worker exits without it); stability test degrades gracefully

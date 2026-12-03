@@ -1,5 +1,49 @@
 # Changelog
 
+## v1.11.0-beta.1 (2026-12-02) — Safer Full NumCalc Run: Own Scheduler & Full Sim Dialog
+
+The full simulation no longer uses Mesh2HRTF's `manage_numcalc`, which could start far more NumCalc
+instances than the RAM could hold (reported: 75+ GB on a 32 GB Mac). Mesh2SOFA now schedules the
+run itself and asks how much of the machine to use. **Pre-release for testing on the
+`numcalc-scheduler` branch — macOS and Linux are not yet verified.**
+
+**1. Own NumCalc scheduler (`core/run_numcalc_full.py`)**
+- Every running instance reserves its estimated RAM (NumCalc's per-frequency estimate x 1.10) from
+  the moment it starts, so RAM promised to instances that have not grown yet is never counted as free.
+  A step starts only if the reservations fit the RAM budget and enough real RAM is free.
+- Estimates are checked against reality: reservations are inflated by 1.5 until the first step
+  finishes, then scaled by the worst observed peak-to-estimate ratio.
+- RAM watchdog: under sustained memory pressure the newest instance is stopped, cleaned up and
+  re-queued, and the instance limit is lowered for a while. The last running instance is never stopped.
+- Finished frequency steps are skipped, so an interrupted run resumes where it stopped. A failed step
+  is retried once, alone. A truncated or empty `Memory.txt` is detected and regenerated.
+- Time-stamped progress (pending, running, oldest step, RAM, ETA) in the log and in
+  `Exports/numcalc_run_<date>.txt`. The computer is kept awake during the run (Windows, macOS).
+- A run lock (`numcalc_run.lock`) stops a second full simulation from starting on the same project.
+
+**2. Full Sim dialog**
+- **Full Sim** now opens a window showing what will run: all steps, the steps remaining (with a
+  progress bar and per-ear counts), or that everything is complete.
+- Buttons follow the state: **Start Full NumCalc Simulation**, **Resume** + **Restart**, or
+  **Restart** only. Restart erases the earlier simulation results (never the export) after a warning
+  that states how many finished steps and roughly how much computing time would be lost.
+- *Advanced settings* (collapsed by default): **Steps to run at once** (default: all processor
+  threads minus one) and **RAM NumCalc may use** (default 80 %), with a plain-language line saying
+  what the settings mean for this project. Choices are remembered per user (`numcalc` key in
+  `app_settings.json`).
+- Step 6 refuses to open while another task is running, and Restart refuses to erase while NumCalc
+  is running in the project.
+
+**3. Stopping and closing**
+- Closing Mesh2SOFA during a NumCalc run asks for confirmation, then stops the run (it can be
+  resumed later).
+- **STOP PROCESS** now also stops NumCalc on macOS and Linux.
+
+**4. Other platforms**
+- NumCalc is now found on macOS/Linux (binary without `.exe`); a clear error is shown if it is not
+  executable.
+- `psutil` is required for the full simulation.
+
 ## v1.10.4 (2026-12-01) — Updated VTK Viewer Screenshot & Docs
 
 **1. Docs**

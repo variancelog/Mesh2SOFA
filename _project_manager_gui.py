@@ -23,6 +23,9 @@ from project_store import (ProjectStore, CleanState, MESH_ALIGNED, MESH_GRADED,
                            normalize_step, frequency_plan, export_step_hz)
 from inspect_flow import InspectFlow, step2_state
 from generate_vtk_outputs import get_freq_steps
+from binary_paths import binary_candidates
+import numcalc_plan
+from run_numcalc_full import auto_instances
 
 # Hide the console window so running as .py looks like .pyw (no terminal).
 # A real (hidden) console still exists, so child processes (e.g. NumCalc.exe)
@@ -219,6 +222,266 @@ class NumCalcOptionsDialog(ctk.CTkToplevel):
     def on_test(self):   self.callback("test"); self.destroy()
     def on_full(self):   self.callback("full"); self.destroy()
     def on_cancel(self): self.destroy()
+
+class FullSimDialog(ctk.CTkToplevel):
+    """Full NumCalc simulation: what will run, a one-line settings summary,
+    collapsible Advanced settings, and Start / Resume / Restart. All numbers and
+    texts come from core/numcalc_plan.py. on_start(n, pct, restart) is called
+    after the dialog closed (restart already confirmed by the user)."""
+    WIDTH = 560
+    WARN = "#E0A030"
+    GREY = ("gray35", "gray65")
+    OUTLINE_TXT = ("gray10", "#DCE4EE")
+
+    def __init__(self, parent, info, on_start):
+        super().__init__(parent)
+        self.info = info
+        self.on_start = on_start
+        self.parent_app = parent
+        self.mach = info["machine"]
+        self.plan = info["plan"]
+        self.F, self.FB, self.FS = ("Roboto", 13), ("Roboto Medium", 14), ("Roboto", 11)
+        self.title("Full NumCalc Simulation")
+        self.geometry(f"{self.WIDTH}x10")
+        self.resizable(False, False)
+        self.lift()
+        self.attributes("-topmost", True)
+        self.focus()
+        self.grab_set()
+        self._open = False
+        self._build()
+
+    # --- helpers -----------------------------------------------------------
+    def _section(self, title, parent=None):
+        fr = ctk.CTkFrame(parent or self)
+        fr.pack(fill="x", padx=16 if parent is None else 0, pady=(12, 0))
+        ctk.CTkLabel(fr, text=title, font=self.FB, anchor="w").pack(fill="x", padx=12, pady=(8, 2))
+        return fr
+
+    def _line(self, parent, text, font=None, color=None, pady=1):
+        kw = {"text_color": color} if color else {}
+        lb = ctk.CTkLabel(parent, text=text, font=font or self.F, anchor="w",
+                          justify="left", wraplength=500, **kw)
+        lb.pack(fill="x", padx=12, pady=pady)
+        return lb
+
+    def _fit(self, win=None, width=None):
+        win = win or self
+        win.update_idletasks()
+        sc = ctk.ScalingTracker.get_window_scaling(win)
+        win.geometry(f"{width or self.WIDTH}x{int(win.winfo_reqheight() / sc) + 4}")
+
+    def _outline_btn(self, parent, text, command, **kw):
+        return ctk.CTkButton(parent, text=text, fg_color="transparent", border_width=1,
+                             text_color=self.OUTLINE_TXT, command=command, **kw)
+
+    # --- layout ------------------------------------------------------------
+    def _build(self):
+        info, pl = self.info, self.plan
+        # Blocking states: nothing to offer except Cancel.
+        blocked = None
+        if info.get("lock"):
+            pid, started = info["lock"]
+            blocked = (f"A full NumCalc simulation is already running on this project "
+                       f"(PID {pid}, started {started}). Stop it first (Stop button, or "
+                       f"Task Manager / kill {pid}), or wait for it to finish.")
+        elif self.mach is None:
+            blocked = ("The Python package 'psutil' is required to run the simulation "
+                       "safely (it watches memory). Install it with: pip install psutil")
+        elif pl["state"] == "error":
+            blocked = ("Cannot tell how many frequency steps this export has "
+                       "(parameters.json is missing or unreadable). Re-export the "
+                       "project from Blender.")
+        if blocked:
+            s = self._section("Cannot start")
+            self._line(s, blocked, color=self.WARN, pady=(2, 8))
+            btns = ctk.CTkFrame(self, fg_color="transparent")
+            btns.pack(fill="x", padx=16, pady=14)
+            self._outline_btn(btns, "Cancel", self.destroy, height=36, width=80).pack(side="left")
+            self._fit()
+            return
+
+        done, total, left = pl["done"], pl["total"], pl["left"]
+        state = pl["state"]
+        s1 = self._section("What will run")
+        if state == "fresh":
+            self._line(s1, f"{total} frequency steps to run", font=("Roboto Medium", 13))
+            self._line(s1, "Nothing has been simulated for this export yet.", font=self.FS, color=self.GREY)
+        elif state == "complete":
+            self._line(s1, f"All {total} frequency steps are complete", font=("Roboto Medium", 13),
+                       color=COLOR_ACTIVE)
+            pb = ctk.CTkProgressBar(s1, height=10, progress_color=COLOR_ACTIVE)
+            pb.set(1.0)
+            pb.pack(fill="x", padx=12, pady=(2, 4))
+            self._line(s1, (info["last"] + " " if info["last"] else "") +
+                       "There is nothing left to run - continue with Step 7 to generate the SOFA files.",
+                       font=self.FS, color=self.GREY)
+        else:
+            self._line(s1, f"{left} of {total} frequency steps remaining", font=("Roboto Medium", 13))
+            pb = ctk.CTkProgressBar(s1, height=10)
+            pb.set(done / total)
+            pb.pack(fill="x", padx=12, pady=(2, 4))
+            self._line(s1, (info["last"] + " " if info["last"] else "") +
+                       "Resume keeps the finished steps and runs only what is left.",
+                       font=self.FS, color=self.GREY)
+        for name, prog in (("Left", info["left"]), ("Right", info["right"])):
+            self._line(s1, numcalc_plan.ear_line(name, prog["done"], prog["total"]))
+        self._line(s1, info["project_line"], font=self.FS, color=self.GREY)
+        self._line(s1, numcalc_plan.est_line(info["est_range"]), font=self.FS, color=self.GREY)
+        ctk.CTkLabel(s1, text="", height=2).pack()
+
+        # Collapsed summary + Advanced toggle
+        self.logical = self.mach["logical"]
+        self.n0, self.pct0 = info["saved"]
+        self.default_n = auto_instances(self.logical)
+        self.restart_only = state == "complete"
+        self.bar = ctk.CTkFrame(self, fg_color="transparent")
+        self.bar.pack(fill="x", padx=16, pady=(12, 0))
+        self.summary = ctk.CTkLabel(self.bar, text="", font=self.F, anchor="w", justify="left")
+        self.summary.pack(side="left", padx=12)
+        self.toggle = ctk.CTkButton(self.bar, text="", width=150, height=26, fg_color="transparent",
+                                    border_width=1, text_color=self.OUTLINE_TXT, font=self.FS,
+                                    command=self._flip)
+        self.toggle.pack(side="right")
+        self.warn_out = ctk.CTkLabel(self, text="", font=self.FS, text_color=self.WARN, anchor="w",
+                                     justify="left", wraplength=510)
+        self.adv = ctk.CTkFrame(self, fg_color="transparent")
+
+        s2 = self._section("This computer", self.adv)
+        m = self.mach
+        self._line(s2, numcalc_plan.machine_line(m))
+        ctk.CTkLabel(s2, text="", height=2).pack()
+
+        s3 = self._section("Settings (only used if you restart)" if self.restart_only
+                           else "Settings for this run", self.adv)
+        row1 = ctk.CTkFrame(s3, fg_color="transparent")
+        row1.pack(fill="x", padx=12, pady=(4, 0))
+        ctk.CTkLabel(row1, text="Steps to run at once", font=self.F, width=170, anchor="w").pack(side="left")
+        self.inst_val = ctk.CTkLabel(row1, text="", font=("Roboto Medium", 13), width=130, anchor="e")
+        self.inst_val.pack(side="right")
+        if self.logical > 1:
+            self.inst = ctk.CTkSlider(row1, from_=1, to=self.logical, number_of_steps=self.logical - 1,
+                                      command=self._refresh)
+            self.inst.set(self.n0)
+            self.inst.pack(side="left", fill="x", expand=True, padx=8)
+            self._line(s3, "More at once finishes sooner. Leaving one thread free keeps the computer "
+                           "usable while it runs.", font=self.FS, color=self.GREY)
+        else:
+            self.inst = None     # single-thread machine: nothing to choose
+            self._line(s3, "This computer has a single processor thread, so steps run one at a time.",
+                       font=self.FS, color=self.GREY)
+        row2 = ctk.CTkFrame(s3, fg_color="transparent")
+        row2.pack(fill="x", padx=12, pady=(8, 0))
+        ctk.CTkLabel(row2, text="RAM NumCalc may use", font=self.F, width=170, anchor="w").pack(side="left")
+        self.ram_val = ctk.CTkLabel(row2, text="", font=("Roboto Medium", 13), width=130, anchor="e")
+        self.ram_val.pack(side="right")
+        self.ram = ctk.CTkSlider(row2, from_=numcalc_plan.MIN_RAM_PERCENT, to=numcalc_plan.MAX_RAM_PERCENT,
+                                 number_of_steps=(numcalc_plan.MAX_RAM_PERCENT - numcalc_plan.MIN_RAM_PERCENT) // 5,
+                                 command=self._refresh)
+        self.ram.set(self.pct0)
+        self.ram.pack(side="left", fill="x", expand=True, padx=8)
+        self._line(s3, "Steps only start when their estimated RAM fits inside this limit.",
+                   font=self.FS, color=self.GREY)
+        self.effect = self._line(s3, "", pady=(8, 2))
+        self.warn = self._line(s3, "", font=self.FS, color=self.WARN)
+        bot = ctk.CTkFrame(s3, fg_color="transparent")
+        bot.pack(fill="x", padx=12, pady=(2, 8))
+        self._outline_btn(bot, "Reset to defaults", self._reset, width=130, height=24,
+                          font=self.FS).pack(side="left")
+        ctk.CTkLabel(bot, text="Your choices are remembered for next time.", font=self.FS,
+                     text_color=self.GREY).pack(side="right")
+
+        # Footer
+        self._line(self, "The computer is kept awake during the run. Progress appears in the log and is saved "
+                         "in the Exports folder. You can stop at any time and resume later.",
+                   font=self.FS, color=self.GREY, pady=(10, 0)).pack_configure(padx=28)
+        btns = ctk.CTkFrame(self, fg_color="transparent")
+        btns.pack(fill="x", padx=16, pady=14)
+        green = dict(fg_color=COLOR_ACTIVE, hover_color=HOVER_ACTIVE, text_color="#10241B", height=36,
+                     font=("Roboto Medium", 14))
+        if state == "fresh":
+            ctk.CTkButton(btns, text="Start Full NumCalc Simulation", command=lambda: self._go(False),
+                          **green).pack(side="right")
+        elif state == "partial":
+            ctk.CTkButton(btns, text="Resume NumCalc Simulation", command=lambda: self._go(False),
+                          **green).pack(side="right")
+        if state != "fresh":
+            ctk.CTkButton(btns, text="Restart NumCalc Simulation", fg_color="transparent", border_width=1,
+                          border_color=COLOR_ERROR, text_color="#E36A5C", hover_color="#3A1F1C", height=36,
+                          font=("Roboto Medium", 13), command=self._confirm_restart).pack(side="right", padx=10)
+        self._outline_btn(btns, "Cancel", self.destroy, height=36, width=80).pack(side="left")
+        self._refresh()
+
+    # --- behaviour -----------------------------------------------------------
+    def _values(self):
+        n = int(round(self.inst.get())) if self.inst is not None else 1
+        pct = int(round(self.ram.get() / 5) * 5)
+        return n, pct
+
+    def _refresh(self, *_):
+        n, pct = self._values()
+        m, i = self.mach, self.info
+        d = numcalc_plan.describe_settings(n, pct, m["total_gb"], m["free_gb"], self.logical,
+                                           i["est_range"], restart_only=self.restart_only)
+        self.inst_val.configure(text=numcalc_plan.instances_label(n, self.logical))
+        self.ram_val.configure(text=numcalc_plan.ram_label(pct, m["total_gb"]))
+        self.summary.configure(text=d["summary"])
+        self.effect.configure(text=d["effect"])
+        text = "\n".join(d["warnings"])
+        self.warn.configure(text=text)
+        self.warn_out.configure(text=text)
+        self._layout()
+
+    def _layout(self):
+        self.toggle.configure(text="Hide advanced settings  ^" if self._open else "Advanced settings  v")
+        self.adv.pack_forget()
+        self.warn_out.pack_forget()
+        if self._open:
+            self.adv.pack(fill="x", padx=16, after=self.bar)
+        elif self.warn_out.cget("text"):
+            self.warn_out.pack(fill="x", padx=28, pady=(4, 0), after=self.bar)
+        self._fit()
+
+    def _flip(self):
+        self._open = not self._open
+        self._layout()
+
+    def _reset(self):
+        if self.inst is not None:
+            self.inst.set(self.default_n)
+        self.ram.set(numcalc_plan.DEFAULT_RAM_PERCENT)
+        self._refresh()
+
+    def _go(self, restart):
+        n, pct = self._values()
+        cb = self.on_start
+        self.destroy()
+        cb(n, pct, restart)
+
+    def _confirm_restart(self):
+        pl, info = self.plan, self.info
+        win = ctk.CTkToplevel(self)
+        win.title("Restart NumCalc Simulation?")
+        win.resizable(False, False)
+        win.attributes("-topmost", True)
+        win.grab_set()
+        ctk.CTkLabel(win, text="Erase the previous simulation and start again?",
+                     font=("Roboto Medium", 15), anchor="w").pack(fill="x", padx=20, pady=(18, 6))
+        body = numcalc_plan.restart_confirm_text(pl["done"], pl["total"], info["computing_s"])
+        ctk.CTkLabel(win, text=body, font=self.F, anchor="w", justify="left",
+                     wraplength=440).pack(fill="x", padx=20)
+        if pl["left"]:
+            ctk.CTkLabel(win, text=numcalc_plan.resume_hint(pl["left"]), font=self.FS,
+                         text_color=self.WARN, anchor="w", justify="left",
+                         wraplength=440).pack(fill="x", padx=20, pady=(10, 0))
+        b = ctk.CTkFrame(win, fg_color="transparent")
+        b.pack(fill="x", padx=16, pady=16)
+        ctk.CTkButton(b, text="Erase and Restart", fg_color=COLOR_ERROR, hover_color="#A93226",
+                      height=34, font=("Roboto Medium", 13),
+                      command=lambda: (win.destroy(), self._go(True))).pack(side="right")
+        self._outline_btn(b, "Keep my results", win.destroy, height=34).pack(side="right", padx=10)
+        self._fit(win, width=480)
+
 
 class TiltSettingsDialog(ctk.CTkToplevel):
     """Popup window for DFHRTF Generation (Spectral Tilt)"""
@@ -570,6 +833,10 @@ class HRTFProjectManager(ctk.CTk):
         self.current_process = None
         self.log_queue = queue.Queue()
         self.is_running = False
+        self._numcalc_active = False   # a NumCalc run (test or full) is in progress
+
+        # Closing the window while NumCalc runs asks first.
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
 
         # Layout Configuration
         self.grid_columnconfigure(0, weight=1)
@@ -833,6 +1100,7 @@ class HRTFProjectManager(ctk.CTk):
             while True:
                 msg = self.log_queue.get_nowait()
                 if msg == "DONE":
+                    self._numcalc_active = False
                     self.manual_refresh()
                     self.btn_stop.configure(state="disabled")
                     if getattr(self, '_pending_mesh_check', False):
@@ -852,11 +1120,49 @@ class HRTFProjectManager(ctk.CTk):
             pass
         self.after(100, self.check_log_queue)
 
+    def on_close(self):
+        """Window close: confirm first if a NumCalc run is in progress."""
+        if self._numcalc_active and self.is_running:
+            if not messagebox.askyesno(
+                    "Mesh2SOFA",
+                    "Warning: Closing Mesh2SOFA will stop the running NumCalc "
+                    "simulation. (Stopped simulations can be resumed later.) "
+                    "Do you want to stop the running simulation?",
+                    icon="warning"):
+                return
+            self.kill_process()
+        self.destroy()
+
+    def _start_numcalc_worker(self, cmd):
+        """run_external_command for a NumCalc worker, tracking 'run in progress'."""
+        started = not self.is_running
+        self.run_external_command(cmd)
+        if started:
+            self._numcalc_active = True
+
     def kill_process(self):
         self.is_running = False # Flags the loops to stop
-        if self.current_process:
+        proc = self.current_process
+        if proc:
             self.log("[!] Attempting to stop script...")
-            try: self.current_process.kill()
+            if sys.platform != 'win32':
+                # Polite stop first: the worker's SIGTERM handler kills its
+                # NumCalc children and logs "Interrupted".
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+                except Exception:
+                    pass
+            # Kill the worker's children first (NumCalc on macOS/Linux), while
+            # the parent still exists to enumerate them.
+            try:
+                import psutil
+                for child in psutil.Process(proc.pid).children(recursive=True):
+                    try: child.kill()
+                    except Exception: pass
+            except Exception:
+                pass
+            try: proc.kill()
             except: pass
         
         # FORCE KILL NUMCALC (Windows)
@@ -1046,13 +1352,8 @@ class HRTFProjectManager(ctk.CTk):
 
     def get_binary_path(self, tool_name):
         root = os.path.normpath(self.entry_m2h.get())
-        candidates = [
-            os.path.join(root, tool_name, "bin", f"{tool_name}.exe"),
-            os.path.join(root, "mesh2hrtf", tool_name, "bin", f"{tool_name}.exe"), 
-            os.path.join(root, tool_name, f"{tool_name}.exe")
-        ]
-        for p in candidates:
-            if os.path.exists(p): return p
+        for p in binary_candidates(root, tool_name):
+            if os.path.isfile(p): return p
         return None
 
     # --- BROWSERS ---
@@ -1755,8 +2056,12 @@ class HRTFProjectManager(ctk.CTk):
         self.log("[i] Blender launched separately.")
 
     def run_numcalc(self):
+        if self.is_running:
+            return messagebox.showwarning("NumCalc", numcalc_plan.BUSY_MESSAGE)
         numcalc_exe = self.get_binary_path("NumCalc")
-        if not numcalc_exe: return self.log("[ERROR] NumCalc.exe not found.")
+        if not numcalc_exe: return self.log("[ERROR] NumCalc executable not found in the Mesh2HRTF folder "
+                                         "(expected NumCalc/bin/NumCalc" + (".exe" if sys.platform == "win32" else "") + "). "
+                                         "Compile NumCalc first (see README).")
 
         res_mode = self.project_data.get("project_resolution", "standard")
         step = normalize_step(self.project_data.get("step_size", DEFAULT_STEP_HZ))
@@ -1831,35 +2136,85 @@ class HRTFProjectManager(ctk.CTk):
         # sequential) and prints phase/heartbeat progress into the log.
         cmd = [sys.executable, "-u", test_script, "--numcalc", numcalc_exe,
                left_proj, right_proj]
-        self.run_external_command(cmd)
+        self._start_numcalc_worker(cmd)
 
     def _run_numcalc_full(self, numcalc_exe, res_mode, step):
+        """Open the Full Sim dialog (what will run + settings); the run starts
+        from its buttons."""
+        base_folder = os.path.normpath(self.entry_base.get())
+        exports_dir = os.path.join(base_folder, "Exports")
+        left_proj = os.path.join(exports_dir, "Left_Project")
+        right_proj = os.path.join(exports_dir, "Right_Project")
+        machine = numcalc_plan.machine_info()
+        prog_l = numcalc_plan.project_progress(left_proj)
+        prog_r = numcalc_plan.project_progress(right_proj)
+        pl = numcalc_plan.run_plan(prog_l, prog_r)
+        mins = [p["est_min_gb"] for p in (prog_l, prog_r) if p["est_min_gb"] is not None]
+        maxs = [p["est_max_gb"] for p in (prog_l, prog_r) if p["est_max_gb"] is not None]
+        info = {
+            "machine": machine, "plan": pl, "left": prog_l, "right": prog_r,
+            "est_range": (min(mins), max(maxs)) if mins and maxs else None,
+            "computing_s": prog_l["computing_s"] + prog_r["computing_s"],
+            "last": numcalc_plan.last_run_text(exports_dir, pl["state"] == "complete"),
+            "lock": numcalc_plan.live_lock_info(left_proj) or numcalc_plan.live_lock_info(right_proj),
+            "saved": (numcalc_plan.load_numcalc_settings(machine["logical"]) if machine else (1, 80)),
+            "project_line": numcalc_plan.project_line(
+                os.path.basename(base_folder), res_mode, step, exports_dir,
+                describe_export_boundary(left_proj)),
+        }
+
+        def on_start(n, pct, restart):
+            # Re-check right before doing anything: the dialog may have been
+            # open while another task started (or NumCalc is still running).
+            reasons = numcalc_plan.start_blockers(self.is_running, [left_proj, right_proj])
+            if reasons:
+                messagebox.showwarning("NumCalc", "\n\n".join(reasons), parent=self)
+                return
+            if restart:
+                try:
+                    c1, c2 = numcalc_plan.erase_results_all([left_proj, right_proj])
+                except numcalc_plan.EraseError as e:
+                    if e.partial:
+                        messagebox.showerror(
+                            "Restart NumCalc Simulation",
+                            f"Could not erase everything: {e}. Some results were already "
+                            "erased; nothing was started. Close whatever is using the files, "
+                            "then choose Restart again (or Resume to redo only the missing "
+                            "steps).", parent=self)
+                    else:
+                        messagebox.showerror("Restart NumCalc Simulation",
+                                             f"Nothing was erased and nothing was started.\n\n{e}",
+                                             parent=self)
+                    self.manual_refresh()
+                    self._run_numcalc_full(numcalc_exe, res_mode, step)   # fresh numbers
+                    return
+                self.log(f"[i] Erased previous NumCalc results: "
+                         f"{c1['be_dirs'] + c2['be_dirs']} step folders, "
+                         f"{c1['out_files'] + c2['out_files']} NC logs.")
+            err = numcalc_plan.save_numcalc_settings(n, pct, machine["logical"])
+            if err:
+                self.log(f"[!] {err}")
+            self._launch_full_sim(numcalc_exe, res_mode, step, n, pct, machine["total_gb"])
+
+        FullSimDialog(self, info, on_start)
+
+    def _launch_full_sim(self, numcalc_exe, res_mode, step, n, pct, total_gb):
         base_folder = os.path.normpath(self.entry_base.get())
         self.log(f"[i] Boundary condition in export: "
                  f"{describe_export_boundary(os.path.join(base_folder, 'Exports', 'Left_Project'))}")
         self.log(f"--> Starting Full Simulation ({res_mode.upper()} @ {step} Hz)...")
+        self.log(f"[i] Full simulation settings: {n} steps at once, up to {pct}% of RAM "
+                 f"({total_gb * pct / 100:.0f} GB)")
 
-        m2h_input_path = self.get_valid_m2h_input_path()
-        if not m2h_input_path: return self.log("[ERROR] Mesh2Input not found.")
-
-        m2h_root_inner = os.path.dirname(m2h_input_path)
-        full_script = os.path.join(m2h_root_inner, "NumCalc", "manage_numcalc_script.py")
-        if not os.path.exists(full_script): return self.log(f"[ERROR] Script missing: {full_script}")
-
-        # Pass directory on Windows, exe path on other platforms
-        if sys.platform == 'win32':
-            numcalc_arg = os.path.dirname(numcalc_exe)
-        else:
-            numcalc_arg = numcalc_exe
-
-        # Targets the 'Exports' directory so manage_numcalc handles both ears
-        exports_dir = os.path.join(base_folder, "Exports")
-        # --confirm_errors False: the script otherwise ends with "Hit Enter to
-        # exit" prompts, which never return here, so the GUI would never see
-        # the run finish and step 7 would stay locked until restart.
-        cmd = [sys.executable, "-u", full_script, "--project_path", exports_dir, "--numcalc_path", numcalc_arg,
-               "--confirm_errors", "False"]
-        self.run_external_command(cmd)
+        # Reservation-based scheduler (core/run_numcalc_full.py) instead of
+        # Mesh2HRTF's manage_numcalc_script.py, which overcommits RAM.
+        full_script = os.path.join(CORE_DIR, "run_numcalc_full.py")
+        left_proj = os.path.join(base_folder, "Exports", "Left_Project")
+        right_proj = os.path.join(base_folder, "Exports", "Right_Project")
+        cmd = [sys.executable, "-u", full_script, "--numcalc", numcalc_exe,
+               "--max-instances", str(n), "--ram-fraction", f"{pct / 100:g}",
+               left_proj, right_proj]
+        self._start_numcalc_worker(cmd)
 
     def run_sofa_generation(self):
         m2h_input_root = self.get_valid_m2h_input_path()
