@@ -10,8 +10,8 @@ import shutil
 
 import app_settings
 from project_store import frequency_plan, resolution_mode
-from run_numcalc_full import (DEFAULT_SAFETY, LOCK_NAME, PROVISIONAL_FACTOR,
-                              auto_instances,
+from run_numcalc_full import (DEFAULT_SAFETY, GB, LOCK_NAME, PROVISIONAL_FACTOR,
+                              auto_instances, default_min_free,
                               dedupe_rows, lock_holder_alive, nc_out_path,
                               parse_memory_txt, step_done)
 from run_numcalc_test import parse_nc_log, read_test_index
@@ -369,12 +369,17 @@ def describe_settings(n, pct, total_gb, free_gb, logical_cores, est_range,
                       restart_only=False):
     """dict(summary, effect, warnings) for the chosen settings."""
     budget = total_gb * pct / 100
+    # The worker also needs real free RAM minus the keep-free margin; the
+    # tighter of the two limits what actually runs at once.
+    keep_free = default_min_free(total_gb * GB) / GB
+    free_room = free_gb - keep_free
+    room = max(min(budget, free_room), 0.5)
     summary = (("If you restart: " if restart_only else "")
                + f"{_steps(n)} at once  -  up to {budget:.0f} GB of RAM ({pct}%)")
     if est_range:
         lo, hi = est_range
-        big = max(1, int(budget // (hi * DEFAULT_SAFETY)))
-        small = int(budget // (lo * DEFAULT_SAFETY))
+        big = max(1, int(room // (hi * DEFAULT_SAFETY)))
+        small = max(1, int(room // (lo * DEFAULT_SAFETY)))
         if small < n:
             effect = (f"Expect about {min(n, big)} of the largest steps or up to "
                       f"{min(n, small)} of the smallest at once - RAM is the "
@@ -385,18 +390,22 @@ def describe_settings(n, pct, total_gb, free_gb, logical_cores, est_range,
         else:
             effect = f"Expect {_steps(n)} at once throughout."
         # Until the first step finishes the worker reserves est x safety x
-        # PROVISIONAL_FACTOR, so the first wave of large steps is smaller.
-        first = max(1, int(budget // (hi * DEFAULT_SAFETY * PROVISIONAL_FACTOR)))
-        if min(n, first) < min(n, big):
-            effect += (" The first few minutes start with fewer while real RAM "
-                       "use is measured.")
+        # PROVISIONAL_FACTOR, so the first wave is smaller than the steady
+        # state (which can be as large as the smallest steps allow).
+        first = max(1, int(room // (hi * DEFAULT_SAFETY * PROVISIONAL_FACTOR)))
+        if min(n, first) < min(n, max(big, small)):
+            effect += (" Until the first step has finished, fewer run at once "
+                       "(possibly just one) while its real RAM use is measured; "
+                       "with a large step that can take a long while.")
     else:
         effect = f"Up to {_steps(n)} at once, fewer whenever RAM is the limit."
     warnings = []
-    if free_gb < 0.7 * budget:
-        warnings.append(f"Other programs are using {total_gb - free_gb:.0f} GB "
-                        f"right now, so less than {budget:.0f} GB is actually "
-                        f"free. Fewer steps will run until that RAM is released.")
+    other = total_gb - free_gb
+    if free_room < budget and other >= 2:
+        warnings.append(f"Other programs are using {other:.0f} GB right now, so "
+                        f"only about {max(free_room, 0):.0f} GB of the "
+                        f"{budget:.0f} GB can be used. Closing other programs "
+                        f"lets more steps run at once.")
     if pct > 80:
         warnings.append("Above 80% leaves little room for anything else on "
                         "this computer.")

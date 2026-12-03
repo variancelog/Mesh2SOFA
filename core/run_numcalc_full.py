@@ -32,6 +32,7 @@ import datetime
 import glob
 import json
 import os
+import platform
 import re
 import shutil
 import signal
@@ -62,6 +63,7 @@ SWAP_GROWTH_LIMIT = 2 * GB
 MAX_FACTOR = 3.0
 PROVISIONAL_FACTOR = 1.5    # estimate correction until the first step has finished
 DEFAULT_CAP_RECOVER_S = 900.0
+PRESSURE_SAMPLE_S = 10.0    # macOS pressure probe interval (spawns a process)
 DEFAULT_SUSTAIN_S = 10.0    # a RAM breach must persist this long before a kill
 MAX_WATCHDOG_KILLS = 3      # after this many kills a job may only run alone
 ESTIMATE_TIMEOUT_S = 1800
@@ -307,6 +309,36 @@ def _swap_used_bytes():
         return None
 
 
+_PRESSURE_TEXT = {1: "normal", 2: "warn", 4: "critical"}
+
+
+def pressure_text(level):
+    """Text for a macOS kern.memorystatus_vm_pressure_level value (None stays
+    None; unknown numbers print as the raw number)."""
+    if level is None:
+        return None
+    return _PRESSURE_TEXT.get(level, str(level))
+
+
+def _pressure_level():
+    """macOS memory-pressure level (1 normal, 2 warn, 4 critical) via sysctl,
+    or None on other platforms / any failure. Never raises."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        r = subprocess.run(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"],
+                           stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, timeout=2)
+        return int(r.stdout.strip())
+    except Exception:
+        return None
+
+
+def default_min_free(total_bytes):
+    """Default keep-free margin: max(2 GB, 5 % of total RAM)."""
+    return max(2 * GB, 0.05 * total_bytes)
+
+
 def _rss_bytes(pid):
     try:
         p = psutil.Process(pid)
@@ -386,13 +418,15 @@ def run_jobs(jobs, build_cmd, *, total_ram, budget, min_free, watchdog_floor,
              cap_recover_s=DEFAULT_CAP_RECOVER_S,
              watchdog_sustain_s=DEFAULT_SUSTAIN_S, already_done=0,
              avail_mem_fn=_avail_bytes, rss_fn=_rss_bytes,
-             swap_fn=_swap_used_bytes, clock=time.monotonic, sleep=time.sleep,
-             out=safe_print):
+             swap_fn=_swap_used_bytes, pressure_fn=_pressure_level,
+             clock=time.monotonic, sleep=time.sleep, out=safe_print):
     """Run every job under the reservation scheduler; returns RunResult.
 
     build_cmd(job) -> argv (run with cwd=job.source_dir).
     avail_mem_fn() -> available bytes or None; rss_fn(pid) -> bytes or None;
-    swap_fn() -> swap used bytes or None (swap check off).
+    swap_fn() -> swap used bytes or None (swap check off);
+    pressure_fn() -> macOS memory-pressure level or None (logging only,
+    sampled at most every PRESSURE_SAMPLE_S; never affects scheduling).
 
     Until the first instance has finished successfully, reservations use
     provisional_factor; then the factor becomes max(1, worst peak/estimate
@@ -418,6 +452,8 @@ def run_jobs(jobs, build_cmd, *, total_ram, budget, min_free, watchdog_floor,
     max_concurrent = 0
     done_count = 0
     swap0 = swap_fn() if swap_fn else None
+    pressure = None
+    pressure_at = None
 
     for j in jobs:
         if j.est_bytes > total_ram:
@@ -677,6 +713,25 @@ def run_jobs(jobs, build_cmd, *, total_ram, budget, min_free, watchdog_floor,
                 out(f"[i] no RAM trouble for {fmt_duration(cap_recover_s)}; "
                     f"max instances back up to {max_instances}")
             try_launch(avail, now)
+            if pressure_fn is not None and (
+                    pressure_at is None or now - pressure_at >= PRESSURE_SAMPLE_S):
+                pressure_at = now
+                try:
+                    lvl = pressure_fn()
+                except Exception:       # logging only: never abort a run
+                    lvl = None
+                if lvl is not None and pressure is not None and lvl != pressure:
+                    extra = []
+                    if avail is not None:
+                        extra.append(f"available {fmt_bytes(avail)}")
+                    s = swap_fn() if swap_fn is not None else None
+                    if s is not None and swap0 is not None:
+                        extra.append(f"swap +{fmt_bytes(max(0, s - swap0))}")
+                    out(f"[i] macOS memory pressure: {pressure_text(pressure)} -> "
+                        f"{pressure_text(lvl)}"
+                        + (f" ({', '.join(extra)})" if extra else ""))
+                if lvl is not None:
+                    pressure = lvl
             if heartbeat_s and now - last_hb >= heartbeat_s:
                 last_hb = now
                 n_done = sum(1 for j in jobs if j.done) + already_done
@@ -695,11 +750,13 @@ def run_jobs(jobs, build_cmd, *, total_ram, budget, min_free, watchdog_floor,
                     s = swap_fn()
                     if s is not None:
                         swap = f" | swap +{fmt_bytes(max(0, s - swap0))}"
+                ptxt = (f" | pressure {pressure_text(pressure)}"
+                        if pressure is not None else "")
                 out(f"[i] {n_done}/{total} done | pending {len(pending)} | "
                     f"running {len(running)}{oldest} | reserved "
                     f"{reserved_total() / GB:.1f}/{budget / GB:.1f} GB | RSS "
                     f"{fmt_bytes(sum(i.rss for i in running))} | available "
-                    f"{fmt_bytes(avail)}{swap} | elapsed "
+                    f"{fmt_bytes(avail)}{swap}{ptxt} | elapsed "
                     f"{fmt_duration(now - t0)}{eta}")
             if pending or running:
                 sleep(poll_s)
@@ -917,6 +974,28 @@ def print_summary(projects, totals, jobs, out, elapsed, result):
     return all_ok
 
 
+def _system_line():
+    """One ASCII line describing the machine, for run logs sent for support."""
+    parts = []
+    try:
+        parts.append(platform.platform())
+        parts.append(platform.machine() or "unknown arch")
+        parts.append(f"{psutil.cpu_count(logical=True)} logical / "
+                     f"{psutil.cpu_count(logical=False)} physical cores")
+        a = _avail_bytes()
+        if a is not None:
+            parts.append(f"available RAM {fmt_bytes(a)}")
+        s = _swap_used_bytes()
+        if s is not None:
+            parts.append(f"swap used {fmt_bytes(s)}")
+        p = pressure_text(_pressure_level())
+        if p is not None:
+            parts.append(f"memory pressure {p}")
+    except Exception as e:
+        parts.append(f"(incomplete: {type(e).__name__})")
+    return ", ".join(str(p) for p in parts).encode("ascii", "replace").decode("ascii")
+
+
 def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         try:
@@ -986,7 +1065,7 @@ def main(argv=None):
         else:
             budget = total_ram * min(max(args.ram_fraction, 0.05), 1.0)
         min_free = (args.min_free_gb * GB if args.min_free_gb is not None
-                    else max(2 * GB, 0.05 * total_ram))
+                    else default_min_free(total_ram))
         floor = max(1.5 * GB, 0.04 * total_ram)
         if floor >= min_free:
             floor = min_free * 0.75
@@ -997,6 +1076,7 @@ def main(argv=None):
             f"{fmt_bytes(budget)}, keep free {fmt_bytes(min_free)}, watchdog floor "
             f"{fmt_bytes(floor)}, max instances {max_inst}, safety x{args.safety_factor:g}, provisional "
             f"estimate factor x{PROVISIONAL_FACTOR:g} until the first step finishes")
+        out(f"System: {_system_line()}")
         out(f"Log file: {log_path}")
 
         jobs, totals = [], {}

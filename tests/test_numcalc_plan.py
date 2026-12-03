@@ -244,16 +244,39 @@ def test_settings_round_trip_keeps_other_keys(tmp_path, monkeypatch):
 # texts
 # --------------------------------------------------------------------------
 
+FIRST_WAVE = ("Until the first step has finished, fewer run at once (possibly "
+              "just one) while its real RAM use is measured; with a large step "
+              "that can take a long while.")
+
+
 def test_describe_settings_resume_scenario_from_the_mock():
     d = plan.describe_settings(11, 80, 63.8, 31.0, 12, (4.3, 18.3))
     assert d["summary"] == "11 steps at once  -  up to 51 GB of RAM (80%)"
+    # free RAM (31 GB - 3.2 GB keep-free) binds, not the 51 GB budget
+    assert d["effect"] == ("Expect about 1 of the largest steps or up to 5 of the "
+                           "smallest at once - RAM is the limit here, not the "
+                           "thread count. " + FIRST_WAVE)
+    assert d["warnings"] == [
+        "Other programs are using 33 GB right now, so only about 28 GB of the "
+        "51 GB can be used. Closing other programs lets more steps run at once."]
+
+
+def test_describe_settings_macos_tester_case():
+    d = plan.describe_settings(9, 80, 32.0, 23.3, 10, (3.26, 13.75))
+    assert d["effect"] == ("Expect about 1 of the largest steps or up to 5 of the "
+                           "smallest at once - RAM is the limit here, not the "
+                           "thread count. " + FIRST_WAVE)
+    assert d["warnings"] == [
+        "Other programs are using 9 GB right now, so only about 21 GB of the "
+        "26 GB can be used. Closing other programs lets more steps run at once."]
+
+
+def test_describe_settings_plentiful_free_ram():
+    d = plan.describe_settings(11, 80, 63.8, 60.0, 12, (4.3, 18.3))
     assert d["effect"] == ("Expect about 2 of the largest steps or up to 10 of the "
                            "smallest at once - RAM is the limit here, not the "
-                           "thread count. The first few minutes start with fewer "
-                           "while real RAM use is measured.")
-    assert d["warnings"] == [
-        "Other programs are using 33 GB right now, so less than 51 GB is actually "
-        "free. Fewer steps will run until that RAM is released."]
+                           "thread count. " + FIRST_WAVE)
+    assert d["warnings"] == []
 
 
 def test_describe_settings_fresh_scenario_and_variants():
@@ -261,14 +284,16 @@ def test_describe_settings_fresh_scenario_and_variants():
     assert d["summary"] == ("If you restart: 11 steps at once  -  up to 51 GB of "
                             "RAM (80%)")
     assert d["effect"] == "Up to 11 steps at once, fewer whenever RAM is the limit."
-    assert d["warnings"] == []
+    # free RAM (49.2 - 3.2 keep-free = 46 GB) is now below the 51 GB budget
+    assert d["warnings"] == [
+        "Other programs are using 15 GB right now, so only about 46 GB of the "
+        "51 GB can be used. Closing other programs lets more steps run at once."]
     d = plan.describe_settings(4, 90, 64, 64, 12, (1.0, 5.0))
     assert d["effect"] == "Expect 4 steps at once throughout."
     assert d["warnings"] == ["Above 80% leaves little room for anything else on this computer."]
     d = plan.describe_settings(12, 80, 64, 64, 12, (1.0, 18.0))
     assert d["effect"] == ("Expect about 2 at once for the largest steps, rising to 12 "
-                           "for smaller ones. The first few minutes start with fewer "
-                           "while real RAM use is measured.")
+                           "for smaller ones. " + FIRST_WAVE)
     # plenty of RAM: no first-wave caveat
     d = plan.describe_settings(4, 90, 64, 64, 12, (1.0, 5.0))
     assert d["effect"] == "Expect 4 steps at once throughout."

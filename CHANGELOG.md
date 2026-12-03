@@ -1,5 +1,26 @@
 # Changelog
 
+## v1.11.0-beta.2 (2026-12-03) — Full Sim: macOS Memory-Pressure Logging & Honest RAM Forecast
+
+Prepares the first real macOS test run of the new scheduler: the run log now records what is needed
+to judge memory behaviour on a Mac, and the Full Sim dialog no longer overstates how many steps will
+run at once. No change to when steps are started or stopped. **Pre-release for testing on the
+`numcalc-scheduler` branch — the macOS pressure reading has not yet run on a real Mac.**
+
+**1. Run log (`core/run_numcalc_full.py`)**
+- New `System:` line at the start: operating system, processor type, cores, free RAM and, on macOS
+  and Linux, swap in use. A log sent for support now describes the machine by itself.
+- macOS: the progress line shows the system's memory-pressure level (normal / warn / critical), and
+  a line is written whenever that level changes. Other platforms: the progress line is unchanged.
+
+**2. Full Sim dialog**
+- The "expect about N at once" line now accounts for RAM that other programs are already using, not
+  only the RAM budget.
+- The note about the slower start now says plainly that the run may begin with a single step until
+  that step has finished (which can take long for a large step), instead of "the first few minutes".
+- The "other programs are using X GB" warning appears whenever free RAM, rather than the budget, is
+  the limit, and says that closing other programs lets more steps run at once.
+
 ## v1.11.0-beta.1 (2026-12-02) — Safer Full NumCalc Run: Own Scheduler & Full Sim Dialog
 
 The full simulation no longer uses Mesh2HRTF's `manage_numcalc`, which could start far more NumCalc

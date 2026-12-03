@@ -99,7 +99,7 @@ def run(jobs, fake, **kw):
                 watchdog_floor=0.5 * GB, max_instances=8, launch_gap_s=0,
                 poll_s=0.02, heartbeat_s=0, starve_timeout_s=30, grace_s=0,
                 avail_mem_fn=lambda: 64 * GB, rss_fn=lambda pid: None,
-                swap_fn=None)
+                swap_fn=None, pressure_fn=lambda: None)
     opts.update(kw)
 
     def build(job):
@@ -524,6 +524,72 @@ def test_heartbeat_line_format(env, monkeypatch):
         r"\[i\] 5/7 done \| pending 0 \| running 2 \| oldest step \d+ \S+ \| "
         r"reserved [\d.]+/40\.0 GB \| RSS \S+ \S+ \| available 64\.0 GB \| "
         r"swap \+0 MB \| elapsed \S+", hb[0]), hb[0]
+
+
+def test_pressure_text_mapping():
+    assert rnf.pressure_text(1) == "normal"
+    assert rnf.pressure_text(2) == "warn"
+    assert rnf.pressure_text(4) == "critical"
+    assert rnf.pressure_text(8) == "8"
+    assert rnf.pressure_text(None) is None
+
+
+def test_pressure_probe_is_none_off_macos_and_spawns_nothing(monkeypatch):
+    monkeypatch.setattr(rnf.sys, "platform", "linux")
+
+    def boom(*a, **k):
+        raise AssertionError("must not spawn")
+    monkeypatch.setattr(rnf.subprocess, "run", boom)
+    assert rnf._pressure_level() is None
+
+
+def test_pressure_probe_parses_and_never_raises_on_macos(monkeypatch):
+    monkeypatch.setattr(rnf.sys, "platform", "darwin")
+
+    class R:
+        stdout = "2\n"
+    monkeypatch.setattr(rnf.subprocess, "run", lambda *a, **k: R())
+    assert rnf._pressure_level() == 2
+    R.stdout = "garbage"
+    assert rnf._pressure_level() is None
+
+    def boom(*a, **k):
+        raise OSError("no sysctl")
+    monkeypatch.setattr(rnf.subprocess, "run", boom)
+    assert rnf._pressure_level() is None
+
+
+def test_default_min_free_rule():
+    assert rnf.default_min_free(8 * GB) == 2 * GB
+    assert rnf.default_min_free(64 * GB) == pytest.approx(3.2 * GB)
+
+
+def test_heartbeat_shows_pressure_and_logs_transition(env, monkeypatch):
+    root, fake, mark = env
+    monkeypatch.setenv("FAKE_NC_DELAY", "0.8")
+    p = make_project(root, "Left_Project", rows(2, 1.0))
+    clock, sleep = fake_clock(100.0)
+    levels = iter([1, 1, 2, 2, 2, 2, 2, 2])
+
+    def pressure():
+        return next(levels, 2)
+    res, lines = run(jobs_for([p]), fake, heartbeat_s=150.0, poll_s=100.0,
+                     clock=clock, sleep=sleep, pressure_fn=pressure)
+    assert any(re.fullmatch(r"\[i\] macOS memory pressure: normal -> warn "
+                            r"\(available 64\.0 GB\)", l) for l in lines), lines
+    hb = [l for l in lines if " done | pending " in l]
+    assert hb and all(" | pressure " in l for l in hb), lines
+    assert hb[-1].count(" | pressure warn | elapsed ") == 1
+
+
+def test_pressure_none_keeps_heartbeat_unchanged(env, monkeypatch):
+    root, fake, mark = env
+    monkeypatch.setenv("FAKE_NC_DELAY", "0.6")
+    p = make_project(root, "Left_Project", rows(2, 1.0))
+    clock, sleep = fake_clock(100.0)
+    res, lines = run(jobs_for([p]), fake, heartbeat_s=150.0, poll_s=100.0,
+                     clock=clock, sleep=sleep, pressure_fn=lambda: None)
+    assert not any("pressure" in l for l in lines), lines
 
 
 def test_watchdog_swap_branch(env):
